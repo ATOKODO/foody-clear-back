@@ -4,13 +4,21 @@ import { AppService } from './app.service';
 import { DatabaseModule } from './database/database.module';
 import { ConfigModule } from '@nestjs/config';
 import { ProductModule } from './product/product.module';
+import { CategoryModule } from './category/category.module';
+import { NutritionValueModule } from './nutrition-value/nutrition-value.module';
+import { GenericProductModule } from './generic-product/generic-product.module';
+import { TagModule } from './tag/tag.module';
 
 
 @Module({
   imports: [
     ConfigModule.forRoot({isGlobal: true}),
     DatabaseModule,
-    ProductModule
+    ProductModule,
+    CategoryModule,
+    NutritionValueModule,
+    GenericProductModule,
+    TagModule
   ],
   controllers: [AppController],
   providers: [AppService],

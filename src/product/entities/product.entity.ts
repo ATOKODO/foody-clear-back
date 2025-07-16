@@ -1,1 +1,58 @@
-export class Product {}
+// src/products/entities/product.entity.ts
+
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  ManyToOne,
+  ManyToMany,
+  JoinTable,
+  OneToMany,
+} from 'typeorm';
+import { Category } from '../../category/entities/category.entity';
+import { Tag } from '../../tag/entities/tag.entity';
+import { GenericProduct } from '../../generic-product/entities/generic-product.entity';
+import { NutritionValue } from '../../nutrition-value/entities/nutrition-value.entity';
+
+@Entity()
+export class Product {
+  @PrimaryGeneratedColumn()
+  id: number;
+
+  @Column()
+  name: string;
+
+  @Column({ nullable: true })
+  barcode: string;
+
+  @ManyToOne(() => Category, (category) => category.products, { eager: true })
+  category: Category;
+
+  @ManyToMany(() => Tag, { cascade: true, eager: true })
+  @JoinTable()
+  tags: Tag[];
+
+  @ManyToOne(() => GenericProduct, (generic) => generic.products, { nullable: true, eager: true })
+  genericProduct: GenericProduct;
+
+  @Column()
+  unitType: string; // ex: "Paquet", "Bouteille"
+
+  @Column('float')
+  quantityPerUnit: number;
+
+  @Column()
+  quantityUnit: string; // ex: "g", "kg", "L"
+
+  @Column('float', { nullable: true })
+  price: number;
+
+  @Column({ nullable: true })
+  url: string;
+
+  @Column({ type: 'text', nullable: true })
+  memo: string;
+
+  @OneToMany(() => NutritionValue, (nv) => nv.product, { cascade: true, eager: true })
+  nutritionValues: NutritionValue[];
+}
