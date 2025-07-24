@@ -1,11 +1,93 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Category } from 'src/category/entities/category.entity';
+import { GenericProduct } from 'src/generic-product/entities/generic-product.entity';
+import { NutritionValue } from 'src/nutrition-value/entities/nutrition-value.entity';
+import { Tag } from 'src/tag/entities/tag.entity';
+import { Repository } from 'typeorm';
+import { Product } from './entities/product.entity';
 
 @Injectable()
 export class ProductService {
-  create(createProductDto: CreateProductDto) {
-    return 'This action adds a new product';
+
+  constructor(
+    @InjectRepository(Product)
+    private readonly productRepo: Repository<Product>,
+
+    @InjectRepository(Category)
+    private readonly categoryRepo: Repository<Category>,
+
+    @InjectRepository(Tag)
+    private readonly tagRepo: Repository<Tag>,
+
+    @InjectRepository(GenericProduct)
+    private readonly genericProductRepo: Repository<GenericProduct>,
+
+    @InjectRepository(NutritionValue)
+    private readonly nutritionValueRepo: Repository<NutritionValue>,
+  ) {}
+  
+  async create(createProductDto: CreateProductDto) {
+
+    const {
+      name,
+      barcode,
+      categoryId,
+      tagIds,
+      genericProductId,
+      unitType,
+      quantityPerUnit,
+      quantityUnit,
+      price,
+      url,
+      memo,
+      nutritionValues,
+    } = createProductDto;
+
+    const category = await this.categoryRepo.findOne({ where: { id: categoryId } });
+    if (!category) throw new NotFoundException('Category not found');
+
+    const tags = tagIds && tagIds.length
+      ? await this.tagRepo.findByIds(tagIds)
+      : [];
+
+    let genericProduct: GenericProduct | null = null;
+    if (genericProductId) {
+      genericProduct = await this.genericProductRepo.findOne({ where: { id: genericProductId } });
+      if (!genericProduct) throw new NotFoundException('Generic product not found');
+    }
+
+    const product = this.productRepo.create({
+      name,
+      barcode,
+      category,
+      tags,
+      unitType,
+      quantityPerUnit,
+      quantityUnit,
+      price,
+      url,
+      memo,
+      ...(genericProduct ? { genericProduct } : {})
+    });
+
+    const savedProduct = await this.productRepo.save(product);
+
+    // nutrition values must be saved after the product exists
+    if (nutritionValues?.length) {
+      const values = nutritionValues.map((nv) =>
+        this.nutritionValueRepo.create({
+          ...nv,
+          product: savedProduct,
+        }),
+      );
+      await this.nutritionValueRepo.save(values);
+      savedProduct.nutritionValues = values;
+    }
+
+    return savedProduct;
   }
 
   findAll() {
