@@ -26,6 +26,7 @@ export class Product {
   barcode: string;
 
   @ManyToOne(() => Category, (category) => category.products, { eager: true })
+  @Column({ nullable: true })
   category: Category;
 
   @ManyToMany(() => Tag, { cascade: true, eager: true })
