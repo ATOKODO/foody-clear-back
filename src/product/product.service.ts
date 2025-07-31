@@ -11,7 +11,6 @@ import { Product } from './entities/product.entity';
 
 @Injectable()
 export class ProductService {
-
   constructor(
     @InjectRepository(Product)
     private readonly productRepo: Repository<Product>,
@@ -28,9 +27,8 @@ export class ProductService {
     @InjectRepository(NutritionValue)
     private readonly nutritionValueRepo: Repository<NutritionValue>,
   ) {}
-  
-  async create(createProductDto: CreateProductDto) {
 
+  async create(createProductDto: CreateProductDto) {
     const {
       name,
       barcode,
@@ -46,23 +44,32 @@ export class ProductService {
       nutritionValues,
     } = createProductDto;
 
-    const category = await this.categoryRepo.findOne({ where: { id: categoryId } });
-    if (!category) throw new NotFoundException('Category not found');
+    let category: Category | null = null;
+    // Si l'utilisateur a fourni un categoryId, on tente de récupérer la Category
+    if (categoryId != null) {
+      category = await this.categoryRepo.findOne({
+        where: { id: categoryId },
+      });
+      if (!category) {
+        // On nève l’exception QUE si categoryId était défini ET introuvable
+        throw new NotFoundException(`Category with id ${categoryId} not found`);
+      }
+    }
 
-    const tags = tagIds && tagIds.length
-      ? await this.tagRepo.findByIds(tagIds)
-      : [];
+    const tags = tagIds && tagIds.length ? await this.tagRepo.findByIds(tagIds) : [];
 
     let genericProduct: GenericProduct | null = null;
     if (genericProductId) {
-      genericProduct = await this.genericProductRepo.findOne({ where: { id: genericProductId } });
-      if (!genericProduct) throw new NotFoundException('Generic product not found');
+      genericProduct = await this.genericProductRepo.findOne({
+        where: { id: genericProductId },
+      });
+      if (!genericProduct)
+        throw new NotFoundException('Generic product not found');
     }
 
     const product = this.productRepo.create({
       name,
       barcode,
-      category,
       tags,
       unitType,
       quantityPerUnit,
@@ -70,7 +77,8 @@ export class ProductService {
       price,
       url,
       memo,
-      ...(genericProduct ? { genericProduct } : {})
+      ...(category ? { category } : {}),
+      ...(genericProduct ? { genericProduct } : {}),
     });
 
     const savedProduct = await this.productRepo.save(product);

@@ -10,6 +10,7 @@ export class CreateProductDto {
   barcode?: string;
 
   @IsInt()
+  @IsOptional()
   categoryId: number;
 
   @IsOptional()
