@@ -56,7 +56,8 @@ export class ProductService {
       }
     }
 
-    const tags = tagIds && tagIds.length ? await this.tagRepo.findByIds(tagIds) : [];
+    const tags =
+      tagIds && tagIds.length ? await this.tagRepo.findByIds(tagIds) : [];
 
     let genericProduct: GenericProduct | null = null;
     if (genericProductId) {
@@ -98,19 +99,94 @@ export class ProductService {
     return savedProduct;
   }
 
-  findAll() {
-    return `This action returns all product`;
+  async findAll() {
+    return this.productRepo.find();
   }
 
-  findOne(id: number) {
-    return `This action returns a #${id} product`;
+  async findOne(id: number) {
+    const product = await this.productRepo.findOne({
+      where: { id },
+    });
+
+    if (!product) {
+      throw new NotFoundException(`Product with id ${id} not found`);
+    }
+
+    return product;
   }
 
-  update(id: number, updateProductDto: UpdateProductDto) {
-    return `This action updates a #${id} product`;
+  async update(id: number, updateProductDto: UpdateProductDto) {
+    // 1) Récupération de l'entité cible avec ses relations
+    const product = await this.productRepo.findOne({
+      where: { id },
+      relations: ['tags', 'category'],
+    });
+    if (!product) {
+      throw new NotFoundException(`Product with id ${id} not found`);
+    }
+
+    // 2) Extraction des champs “spéciaux” de l'updateDto
+    const {
+      tagIdsToAdd,
+      tagIdsToRemove,
+      clearCategory,
+      categoryId,
+      ...simpleUpdates
+    } = updateProductDto;
+
+    // 3) Mise à jour des champs simples (name, price, barcode…)
+    Object.assign(product, simpleUpdates);
+
+    // 4) Gestion fine de la catégorie
+    if (clearCategory) {
+      product.category = null;
+    } else if (categoryId != null) {
+      const category = await this.categoryRepo.findOne({
+        where: { id: categoryId },
+      });
+      if (!category) {
+        throw new NotFoundException(`Category with id ${categoryId} not found`);
+      }
+      product.category = category;
+    }
+
+    // 5) Gestion fine des tags
+    // 5.a) Ajout de tags
+    if (tagIdsToAdd?.length) {
+      const toAdd = await this.tagRepo.findByIds(tagIdsToAdd);
+      // On merge sans doublons
+      // 1) Créez une Map typée
+      const merged = new Map<number, Tag>();
+
+      // 2) Ajoutez-y d’abord les tags existants
+      product.tags.forEach((tag) => merged.set(tag.id, tag));
+
+      // 3) Puis les nouveaux
+      toAdd.forEach((tag) => merged.set(tag.id, tag));
+
+      // 4) Array.from(…) renverra bien Tag[]
+      product.tags = Array.from(merged.values());
+    }
+
+    // 5.b) Suppression de tags
+    if (tagIdsToRemove?.length) {
+      product.tags = product.tags.filter(
+        (tag) => !tagIdsToRemove.includes(tag.id),
+      );
+    }
+
+    // 6) Sauvegarde et retour du produit mis à jour
+    return this.productRepo.save(product);
   }
 
-  remove(id: number) {
-    return `This action removes a #${id} product`;
+  async remove(id: number) {
+    // 1) On tente de récupérer l'entité
+    const product = await this.productRepo.findOne({ where: { id } });
+    if (!product) {
+      throw new NotFoundException(`Product with id ${id} not found`);
+    }
+
+    // 2) On supprime l'entité
+    return this.productRepo.remove(product);
   }
 }

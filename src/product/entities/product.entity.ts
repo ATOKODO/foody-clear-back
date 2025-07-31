@@ -26,14 +26,14 @@ export class Product {
   barcode: string;
 
   @ManyToOne(() => Category, (category) => category.products, { eager: true, nullable: true })
-  category: Category;
+  category: Category | null;
 
   @ManyToMany(() => Tag, { cascade: true, eager: true })
   @JoinTable()
   tags: Tag[];
 
   @ManyToOne(() => GenericProduct, (generic) => generic.products, { nullable: true, eager: true })
-  genericProduct: GenericProduct;
+  genericProduct: GenericProduct | null;
 
   @Column()
   unitType: string; // ex: "Paquet", "Bouteille"
