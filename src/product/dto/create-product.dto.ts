@@ -47,5 +47,5 @@ export class CreateProductDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => CreateNutritionValueDto)
-  nutritionValues?: CreateNutritionValueDto[];
+  nutritionValuesCreated?: CreateNutritionValueDto[];
 }

@@ -6,7 +6,7 @@ import { Category } from 'src/category/entities/category.entity';
 import { GenericProduct } from 'src/generic-product/entities/generic-product.entity';
 import { NutritionValue } from 'src/nutrition-value/entities/nutrition-value.entity';
 import { Tag } from 'src/tag/entities/tag.entity';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Product } from './entities/product.entity';
 
 @Injectable()
@@ -41,7 +41,7 @@ export class ProductService {
       price,
       url,
       memo,
-      nutritionValues,
+      nutritionValuesCreated,
     } = createProductDto;
 
     let category: Category | null = null;
@@ -57,8 +57,9 @@ export class ProductService {
     }
 
     const tags =
-      tagIds && tagIds.length ? await this.tagRepo.findByIds(tagIds) : [];
-
+      tagIds && tagIds.length
+        ? await this.tagRepo.findBy({ id: In(tagIds) })
+        : [];
     let genericProduct: GenericProduct | null = null;
     if (genericProductId) {
       genericProduct = await this.genericProductRepo.findOne({
@@ -85,8 +86,8 @@ export class ProductService {
     const savedProduct = await this.productRepo.save(product);
 
     // nutrition values must be saved after the product exists
-    if (nutritionValues?.length) {
-      const values = nutritionValues.map((nv) =>
+    if (nutritionValuesCreated?.length) {
+      const values = nutritionValuesCreated.map((nv) =>
         this.nutritionValueRepo.create({
           ...nv,
           product: savedProduct,
@@ -119,7 +120,7 @@ export class ProductService {
     // 1) Récupération de l'entité cible avec ses relations
     const product = await this.productRepo.findOne({
       where: { id },
-      relations: ['tags', 'category'],
+      relations: ['tags', 'category', 'nutritionValues'],
     });
     if (!product) {
       throw new NotFoundException(`Product with id ${id} not found`);
@@ -131,6 +132,7 @@ export class ProductService {
       tagIdsToRemove,
       clearCategory,
       categoryId,
+      nutritionValuesUpdated,
       ...simpleUpdates
     } = updateProductDto;
 
@@ -174,6 +176,36 @@ export class ProductService {
         (tag) => !tagIdsToRemove.includes(tag.id),
       );
     }
+
+    if (nutritionValuesUpdated?.length) {
+  const existing = product.nutritionValues ?? [];
+  const byId = new Map(existing.map(nv => [nv.id, nv])); // id -> NV
+  const keep = new Set<number>();
+  const toSave: NutritionValue[] = [];
+
+  for (const incoming of nutritionValuesUpdated) {
+    const { id, ...rest } = incoming;
+
+    if (id) {
+      const current = byId.get(id);
+      if (!current) {
+        // optionnel: sécuriser si un id inconnu arrive
+        // throw new BadRequestException(`NutritionValue #${id} n'appartient pas au produit`);
+        continue;
+      }
+      Object.assign(current, rest);
+      toSave.push(current);
+      keep.add(id);
+    } else {
+      toSave.push(this.nutritionValueRepo.create({ ...rest, product }));
+    }
+  }
+
+  const toRemove = existing.filter(nv => !keep.has(nv.id));
+  if (toRemove.length) await this.nutritionValueRepo.remove(toRemove);
+
+  product.nutritionValues = await this.nutritionValueRepo.save(toSave);
+}
 
     // 6) Sauvegarde et retour du produit mis à jour
     return this.productRepo.save(product);
