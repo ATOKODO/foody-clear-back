@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -178,34 +178,27 @@ export class ProductService {
     }
 
     if (nutritionValuesUpdated?.length) {
-  const existing = product.nutritionValues ?? [];
-  const byId = new Map(existing.map(nv => [nv.id, nv])); // id -> NV
-  const keep = new Set<number>();
-  const toSave: NutritionValue[] = [];
+      const existing = product.nutritionValues ?? [];
+      const byId = new Map(existing.map((nv) => [nv.id, nv])); // id -> NV
+      const toSave: NutritionValue[] = [];
 
-  for (const incoming of nutritionValuesUpdated) {
-    const { id, ...rest } = incoming;
+      for (const incoming of nutritionValuesUpdated) {
+        const { id, ...rest } = incoming;
 
-    if (id) {
-      const current = byId.get(id);
-      if (!current) {
-        // optionnel: sécuriser si un id inconnu arrive
-        // throw new BadRequestException(`NutritionValue #${id} n'appartient pas au produit`);
-        continue;
+        if (id) {
+          const current = byId.get(id);
+          if (!current) {
+            throw new BadRequestException(`NutritionValue #${id} n'appartient pas au produit`);
+          }
+          Object.assign(current, rest);
+          toSave.push(current);
+        } else {
+          toSave.push(this.nutritionValueRepo.create({ ...rest, product }));
+        }
       }
-      Object.assign(current, rest);
-      toSave.push(current);
-      keep.add(id);
-    } else {
-      toSave.push(this.nutritionValueRepo.create({ ...rest, product }));
+
+      product.nutritionValues = await this.nutritionValueRepo.save(toSave);
     }
-  }
-
-  const toRemove = existing.filter(nv => !keep.has(nv.id));
-  if (toRemove.length) await this.nutritionValueRepo.remove(toRemove);
-
-  product.nutritionValues = await this.nutritionValueRepo.save(toSave);
-}
 
     // 6) Sauvegarde et retour du produit mis à jour
     return this.productRepo.save(product);
