@@ -180,24 +180,30 @@ export class ProductService {
     if (nutritionValuesUpdated?.length) {
       const existing = product.nutritionValues ?? [];
       const byId = new Map(existing.map((nv) => [nv.id, nv])); // id -> NV
-      const toSave: NutritionValue[] = [];
+      const toPersist: NutritionValue[] = [];
 
       for (const incoming of nutritionValuesUpdated) {
         const { id, ...rest } = incoming;
 
-        if (id) {
+        if (id != null) {
           const current = byId.get(id);
           if (!current) {
             throw new BadRequestException(`NutritionValue #${id} n'appartient pas au produit`);
           }
           Object.assign(current, rest);
-          toSave.push(current);
+          toPersist.push(current);
         } else {
-          toSave.push(this.nutritionValueRepo.create({ ...rest, product }));
+          const created = this.nutritionValueRepo.create({ ...rest, product });
+          existing.push(created);
+          toPersist.push(created);
         }
       }
 
-      product.nutritionValues = await this.nutritionValueRepo.save(toSave);
+      if (toPersist.length) {
+        await this.nutritionValueRepo.save(toPersist);
+      }
+
+      product.nutritionValues = existing;
     }
 
     // 6) Sauvegarde et retour du produit mis à jour
