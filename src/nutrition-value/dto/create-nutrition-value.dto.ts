@@ -11,4 +11,7 @@ export class CreateNutritionValueDto {
 
   @IsNumber()
   per: number;
+
+  @IsNumber()
+  productId: number;
 }
