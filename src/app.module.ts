@@ -8,6 +8,7 @@ import { CategoryModule } from './category/category.module';
 import { NutritionValueModule } from './nutrition-value/nutrition-value.module';
 import { GenericProductModule } from './generic-product/generic-product.module';
 import { TagModule } from './tag/tag.module';
+import { CycleModule } from './cycle/cycle.module';
 
 
 @Module({
@@ -18,7 +19,8 @@ import { TagModule } from './tag/tag.module';
     CategoryModule,
     NutritionValueModule,
     GenericProductModule,
-    TagModule
+    TagModule,
+    CycleModule,
   ],
   controllers: [AppController],
   providers: [AppService],
