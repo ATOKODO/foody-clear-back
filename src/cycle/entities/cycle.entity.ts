@@ -1,4 +1,5 @@
-import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, JoinTable, ManyToMany, PrimaryGeneratedColumn } from 'typeorm';
+import { DaySet } from '../../day-set/entities/day-set.entity';
 
 export enum CycleDurationType {
   JOUR = 'jour',
@@ -34,4 +35,8 @@ export class Cycle {
     enum: CycleDurationType,
   })
   durationType: CycleDurationType;
+
+  @ManyToMany(() => DaySet, (daySet) => daySet.cycles, { eager: true })
+  @JoinTable()
+  daySets: DaySet[];
 }

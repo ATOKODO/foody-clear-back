@@ -1,4 +1,5 @@
-import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, ManyToMany, PrimaryGeneratedColumn } from 'typeorm';
+import { DaySet } from '../../day-set/entities/day-set.entity';
 
 @Entity()
 export class Slot {
@@ -16,4 +17,7 @@ export class Slot {
 
   @Column('float')
   lipids: number;
+
+  @ManyToMany(() => DaySet, (daySet) => daySet.slots)
+  daySets: DaySet[];
 }
