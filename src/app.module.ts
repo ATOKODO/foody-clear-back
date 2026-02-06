@@ -10,6 +10,7 @@ import { GenericProductModule } from './generic-product/generic-product.module';
 import { TagModule } from './tag/tag.module';
 import { CycleModule } from './cycle/cycle.module';
 import { DaySetModule } from './day-set/day-set.module';
+import { SlotModule } from './slot/slot.module';
 
 
 @Module({
@@ -23,6 +24,7 @@ import { DaySetModule } from './day-set/day-set.module';
     TagModule,
     CycleModule,
     DaySetModule,
+    SlotModule,
   ],
   controllers: [AppController],
   providers: [AppService],
