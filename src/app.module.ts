@@ -9,6 +9,7 @@ import { NutritionValueModule } from './nutrition-value/nutrition-value.module';
 import { GenericProductModule } from './generic-product/generic-product.module';
 import { TagModule } from './tag/tag.module';
 import { CycleModule } from './cycle/cycle.module';
+import { DaySetModule } from './day-set/day-set.module';
 
 
 @Module({
@@ -21,6 +22,7 @@ import { CycleModule } from './cycle/cycle.module';
     GenericProductModule,
     TagModule,
     CycleModule,
+    DaySetModule,
   ],
   controllers: [AppController],
   providers: [AppService],
