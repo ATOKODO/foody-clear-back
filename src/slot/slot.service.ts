@@ -18,7 +18,7 @@ export class SlotService {
   }
 
   findAll(): Promise<Slot[]> {
-    return this.slotRepo.find();
+    return this.slotRepo.find({ order: { sortOrder: 'ASC', id: 'ASC' } });
   }
 
   async findOne(id: number): Promise<Slot> {

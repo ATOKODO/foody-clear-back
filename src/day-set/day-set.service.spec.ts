@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DaySetService } from './day-set.service';
 import { DaySet } from './entities/day-set.entity';
+import { Slot } from 'src/slot/entities/slot.entity';
 
 describe('DaySetService', () => {
   let service: DaySetService;
@@ -18,6 +19,12 @@ describe('DaySetService', () => {
             find: jest.fn(),
             findOne: jest.fn(),
             delete: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(Slot),
+          useValue: {
+            find: jest.fn(),
           },
         },
       ],

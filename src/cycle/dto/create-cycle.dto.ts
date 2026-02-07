@@ -1,4 +1,14 @@
-import { IsEnum, IsInt, IsNumber, IsString, Min } from 'class-validator';
+import {
+  ArrayNotEmpty,
+  ArrayUnique,
+  IsArray,
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 import { CycleDurationType } from '../entities/cycle.entity';
 
 export class CreateCycleDto {
@@ -26,4 +36,12 @@ export class CreateCycleDto {
 
   @IsEnum(CycleDurationType)
   durationType: CycleDurationType;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  daySetIds?: number[];
 }

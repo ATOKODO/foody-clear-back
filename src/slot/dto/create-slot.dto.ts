@@ -1,8 +1,15 @@
-import { IsNumber, IsString, Min } from 'class-validator';
+import { IsInt, IsNumber, IsString, Min } from 'class-validator';
 
 export class CreateSlotDto {
   @IsString()
+  key: string;
+
+  @IsString()
   title: string;
+
+  @IsInt()
+  @Min(0)
+  sortOrder: number;
 
   @IsNumber()
   @Min(0)

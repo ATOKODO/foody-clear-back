@@ -6,16 +6,22 @@ export class Slot {
   @PrimaryGeneratedColumn()
   id: number;
 
+  @Column({ unique: true })
+  key: string;
+
   @Column()
   title: string;
 
-  @Column('float')
+  @Column('int', { default: 0 })
+  sortOrder: number;
+
+  @Column('float', { default: 0 })
   proteins: number;
 
-  @Column('float')
+  @Column('float', { default: 0 })
   carbs: number;
 
-  @Column('float')
+  @Column('float', { default: 0 })
   lipids: number;
 
   @ManyToMany(() => DaySet, (daySet) => daySet.slots)

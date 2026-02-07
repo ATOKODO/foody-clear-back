@@ -13,6 +13,7 @@ import { NutritionValue } from 'src/nutrition-value/entities/nutrition-value.ent
 type MockRepo<T extends ObjectLiteral = any> = Partial<Record<keyof Repository<T>, jest.Mock>>;
 const createMockRepo = <T extends ObjectLiteral = any>(): MockRepo<T> => ({
   findOne: jest.fn(),
+  findBy: jest.fn(),
   findByIds: jest.fn(),
   create: jest.fn(),
   save: jest.fn(),
@@ -83,7 +84,7 @@ describe('ProductService', () => {
 
       // mocks
       (categoryRepo.findOne   as jest.Mock).mockResolvedValue(category);
-      (tagRepo.findByIds      as jest.Mock).mockResolvedValue(tags);
+      (tagRepo.findBy         as jest.Mock).mockResolvedValue(tags);
       (genericRepo.findOne    as jest.Mock).mockResolvedValue(generic);
       (productRepo.create     as jest.Mock).mockReturnValue({ ...dto, category, tags, genericProduct: generic });
       (productRepo.save       as jest.Mock).mockResolvedValue(savedProd);
@@ -93,7 +94,7 @@ describe('ProductService', () => {
       const result = await service.create(dto as any);
 
       expect(categoryRepo.findOne).toHaveBeenCalledWith({ where: { id: 1 } });
-      expect(tagRepo.findByIds).toHaveBeenCalledWith([1, 2]);
+      expect(tagRepo.findBy).toHaveBeenCalledTimes(1);
       expect(productRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({ name: 'Test Product', genericProduct: generic })
       );

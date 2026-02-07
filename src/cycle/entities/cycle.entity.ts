@@ -1,5 +1,13 @@
-import { Column, Entity, JoinTable, ManyToMany, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Column,
+  Entity,
+  JoinTable,
+  ManyToMany,
+  OneToMany,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
 import { DaySet } from '../../day-set/entities/day-set.entity';
+import { CycleAssignment } from '../../cycle-assignment/entities/cycle-assignment.entity';
 
 export enum CycleDurationType {
   JOUR = 'jour',
@@ -39,4 +47,10 @@ export class Cycle {
   @ManyToMany(() => DaySet, (daySet) => daySet.cycles, { eager: true })
   @JoinTable()
   daySets: DaySet[];
+
+  @Column('int', { array: true, default: '{}' })
+  daySetOrder: number[];
+
+  @OneToMany(() => CycleAssignment, (assignment) => assignment.cycle)
+  assignments: CycleAssignment[];
 }

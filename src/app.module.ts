@@ -12,6 +12,8 @@ import { CycleModule } from './cycle/cycle.module';
 import { DaySetModule } from './day-set/day-set.module';
 import { SlotModule } from './slot/slot.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { CycleAssignmentModule } from './cycle-assignment/cycle-assignment.module';
+import { InputDayModule } from './input-day/input-day.module';
 
 
 @Module({
@@ -27,6 +29,8 @@ import { InventoryModule } from './inventory/inventory.module';
     DaySetModule,
     SlotModule,
     InventoryModule,
+    CycleAssignmentModule,
+    InputDayModule,
   ],
   controllers: [AppController],
   providers: [AppService],
