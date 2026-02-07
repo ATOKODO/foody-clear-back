@@ -22,7 +22,7 @@ export class InputDayItem {
   })
   slot: Slot | null;
 
-  @Column({ nullable: true })
+  @Column({type: 'text', nullable: true })
   slotKey: string | null;
 
   @ManyToOne(() => Product, {
