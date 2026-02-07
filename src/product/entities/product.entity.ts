@@ -13,6 +13,7 @@ import { Category } from '../../category/entities/category.entity';
 import { Tag } from '../../tag/entities/tag.entity';
 import { GenericProduct } from '../../generic-product/entities/generic-product.entity';
 import { NutritionValue } from '../../nutrition-value/entities/nutrition-value.entity';
+import { Inventory } from '../../inventory/entities/inventory.entity';
 
 @Entity()
 export class Product {
@@ -55,4 +56,7 @@ export class Product {
 
   @OneToMany(() => NutritionValue, (nv) => nv.product, { cascade: true, eager: true })
   nutritionValues: NutritionValue[];
+
+  @ManyToMany(() => Inventory, (inventory) => inventory.products)
+  inventories?: Inventory[];
 }

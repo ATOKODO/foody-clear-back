@@ -11,6 +11,7 @@ import { TagModule } from './tag/tag.module';
 import { CycleModule } from './cycle/cycle.module';
 import { DaySetModule } from './day-set/day-set.module';
 import { SlotModule } from './slot/slot.module';
+import { InventoryModule } from './inventory/inventory.module';
 
 
 @Module({
@@ -25,6 +26,7 @@ import { SlotModule } from './slot/slot.module';
     CycleModule,
     DaySetModule,
     SlotModule,
+    InventoryModule,
   ],
   controllers: [AppController],
   providers: [AppService],
