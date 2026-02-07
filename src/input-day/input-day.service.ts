@@ -6,6 +6,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { InputDayItem } from './entities/input-day-item.entity';
+import { InputDay } from './entities/input-day.entity';
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
 import { Product } from 'src/product/entities/product.entity';
 import { Slot } from 'src/slot/entities/slot.entity';
@@ -46,6 +47,9 @@ const DEFAULT_SLOTS: SlotDescriptor[] = [
 @Injectable()
 export class InputDayService {
   constructor(
+    @InjectRepository(InputDay)
+    private readonly inputDayRepo: Repository<InputDay>,
+
     @InjectRepository(InputDayItem)
     private readonly inputDayItemRepo: Repository<InputDayItem>,
 
@@ -60,11 +64,15 @@ export class InputDayService {
     const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
     const context = await this.getDayContext(normalizedDateLocal);
 
-    const allItems = await this.inputDayItemRepo.find({
-      where: { dateLocal: normalizedDateLocal },
-      relations: ['slot', 'product', 'product.nutritionValues'],
-      order: { id: 'ASC' },
-    });
+    const allItems = await this.inputDayItemRepo
+      .createQueryBuilder('item')
+      .leftJoinAndSelect('item.inputDay', 'inputDay')
+      .leftJoinAndSelect('item.slot', 'slot')
+      .leftJoinAndSelect('item.product', 'product')
+      .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
+      .where('inputDay.dateLocal = :dateLocal', { dateLocal: normalizedDateLocal })
+      .orderBy('item.id', 'ASC')
+      .getMany();
 
     const items = this.filterItemsByContext(allItems, context);
     const slotMap = new Map<string, { descriptor: SlotDescriptor; items: any[] }>();
@@ -359,6 +367,7 @@ export class InputDayService {
     context: DayContext,
     dto: CreateInputDayItemDto,
   ): Promise<InputDayItem> {
+    const inputDay = await this.getOrCreateInputDay(dateLocal);
     const product = await this.productRepo.findOne({ where: { id: dto.productId } });
     if (!product) {
       throw new NotFoundException(`Product with id ${dto.productId} not found`);
@@ -381,7 +390,7 @@ export class InputDayService {
       }
 
       const item = this.inputDayItemRepo.create({
-        dateLocal,
+        inputDay,
         product,
         qty: dto.qty,
         slot: matchingSlot,
@@ -396,7 +405,7 @@ export class InputDayService {
     }
 
     const item = this.inputDayItemRepo.create({
-      dateLocal,
+      inputDay,
       product,
       qty: dto.qty,
       slot: null,
@@ -455,7 +464,7 @@ export class InputDayService {
   private async findItemOrFail(itemId: number): Promise<InputDayItem> {
     const item = await this.inputDayItemRepo.findOne({
       where: { id: itemId },
-      relations: ['slot', 'product', 'product.nutritionValues'],
+      relations: ['inputDay', 'slot', 'product', 'product.nutritionValues'],
     });
     if (!item) {
       throw new NotFoundException(`InputDayItem with id ${itemId} not found`);
@@ -464,9 +473,19 @@ export class InputDayService {
   }
 
   private assertItemDate(item: InputDayItem, dateLocal: string): void {
-    if (item.dateLocal !== dateLocal) {
+    if (item.inputDay?.dateLocal !== dateLocal) {
       throw new NotFoundException(`InputDayItem #${item.id} not found for date ${dateLocal}`);
     }
+  }
+
+  private async getOrCreateInputDay(dateLocal: string): Promise<InputDay> {
+    const existing = await this.inputDayRepo.findOne({ where: { dateLocal } });
+    if (existing) {
+      return existing;
+    }
+
+    const created = this.inputDayRepo.create({ dateLocal });
+    return this.inputDayRepo.save(created);
   }
 
   private async assertItemSlotMatchesDayContext(

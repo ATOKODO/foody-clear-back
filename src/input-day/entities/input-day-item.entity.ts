@@ -1,14 +1,19 @@
 import { Column, Entity, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { Product } from '../../product/entities/product.entity';
 import { Slot } from '../../slot/entities/slot.entity';
+import { InputDay } from './input-day.entity';
 
 @Entity()
 export class InputDayItem {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column({ type: 'date' })
-  dateLocal: string;
+  @ManyToOne(() => InputDay, (inputDay) => inputDay.items, {
+    nullable: false,
+    eager: true,
+    onDelete: 'CASCADE',
+  })
+  inputDay: InputDay;
 
   @ManyToOne(() => Slot, {
     nullable: true,
