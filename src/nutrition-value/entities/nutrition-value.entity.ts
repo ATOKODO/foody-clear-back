@@ -1,24 +1,25 @@
-// src/nutrition-values/entities/nutrition-value.entity.ts
-
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne } from 'typeorm';
+import { Column, Entity, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { Product } from '../../product/entities/product.entity';
+import { NutritionKey } from '../enums/nutrition-key.enum';
+import { NutritionReference } from '../enums/nutrition-reference.enum';
+import { NutritionUnit } from '../enums/nutrition-unit.enum';
 
 @Entity()
 export class NutritionValue {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column()
-  label: string; // ex: Glucides, Protéines, etc.
+  @Column({ type: 'enum', enum: NutritionKey, nullable: true })
+  nutritionKey: NutritionKey;
 
   @Column('float')
   amount: number;
 
-  @Column()
-  unit: string; // ex: g, mg, kcal
+  @Column({ type: 'enum', enum: NutritionUnit, nullable: true })
+  unit: NutritionUnit;
 
-  @Column('float')
-  per: number; // ex: 100 pour 100g
+  @Column({ type: 'enum', enum: NutritionReference, nullable: true })
+  reference: NutritionReference;
 
   @ManyToOne(() => Product, (product) => product.nutritionValues, { onDelete: 'CASCADE' })
   product: Product;

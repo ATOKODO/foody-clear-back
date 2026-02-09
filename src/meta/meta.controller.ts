@@ -1,6 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import { MetaService } from './meta.service';
-import { QuantityUnitMeta } from './meta.types';
+import { NutritionKeyMeta, QuantityUnitMeta } from './meta.types';
 
 @Controller('meta')
 export class MetaController {
@@ -10,5 +10,9 @@ export class MetaController {
   getQuantityUnits(): QuantityUnitMeta[] {
     return this.metaService.getQuantityUnits();
   }
-}
 
+  @Get('nutrition-keys')
+  getNutritionKeys(): NutritionKeyMeta[] {
+    return this.metaService.getNutritionKeys();
+  }
+}

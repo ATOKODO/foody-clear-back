@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { QuantityUnit } from 'src/product/enums/quantity-unit.enum';
-import { QuantityUnitMeta } from './meta.types';
+import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
+import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
+import { NutritionKeyMeta, QuantityUnitMeta } from './meta.types';
 
 type QuantityUnitInfo = Pick<QuantityUnitMeta, 'label' | 'dimension' | 'factor'>;
 
@@ -12,6 +14,29 @@ const QUANTITY_UNIT_INFO: Record<QuantityUnit, QuantityUnitInfo> = {
   [QuantityUnit.L]: { label: 'Litre (l)', dimension: 'volume', factor: 1000 },
   [QuantityUnit.UNIT]: { label: 'Unite (unit)', dimension: 'count' },
   [QuantityUnit.PACK]: { label: 'Paquet (pack)', dimension: 'count' },
+};
+
+type NutritionKeyInfo = Pick<NutritionKeyMeta, 'label' | 'allowedUnits'>;
+
+const NUTRITION_KEY_INFO: Record<NutritionKey, NutritionKeyInfo> = {
+  [NutritionKey.ENERGY_KCAL]: { label: 'Energie (kcal)', allowedUnits: [NutritionUnit.KCAL] },
+  [NutritionKey.ENERGY_KJ]: { label: 'Energie (kJ)', allowedUnits: [NutritionUnit.KJ] },
+  [NutritionKey.FAT]: { label: 'Lipides', allowedUnits: [NutritionUnit.G, NutritionUnit.MG] },
+  [NutritionKey.SATURATED_FAT]: {
+    label: 'Acides gras satures',
+    allowedUnits: [NutritionUnit.G, NutritionUnit.MG],
+  },
+  [NutritionKey.CARBOHYDRATE]: {
+    label: 'Glucides',
+    allowedUnits: [NutritionUnit.G, NutritionUnit.MG],
+  },
+  [NutritionKey.SUGARS]: { label: 'Sucres', allowedUnits: [NutritionUnit.G, NutritionUnit.MG] },
+  [NutritionKey.PROTEIN]: {
+    label: 'Proteines',
+    allowedUnits: [NutritionUnit.G, NutritionUnit.MG],
+  },
+  [NutritionKey.FIBER]: { label: 'Fibres', allowedUnits: [NutritionUnit.G, NutritionUnit.MG] },
+  [NutritionKey.SALT]: { label: 'Sel', allowedUnits: [NutritionUnit.G, NutritionUnit.MG] },
 };
 
 @Injectable()
@@ -28,5 +53,16 @@ export class MetaService {
       };
     });
   }
-}
 
+  getNutritionKeys(): NutritionKeyMeta[] {
+    return Object.entries(NutritionKey).map(([key, value]) => {
+      const info = NUTRITION_KEY_INFO[value];
+      return {
+        key: key as keyof typeof NutritionKey,
+        value,
+        label: info.label,
+        allowedUnits: info.allowedUnits,
+      };
+    });
+  }
+}

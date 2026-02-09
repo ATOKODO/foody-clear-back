@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
 import { QuantityUnit } from 'src/product/enums/quantity-unit.enum';
 import { MetaService } from './meta.service';
 
@@ -33,5 +34,19 @@ describe('MetaService', () => {
       ]),
     );
   });
-});
 
+  it('should expose all nutrition keys metadata', () => {
+    const result = service.getNutritionKeys();
+
+    expect(result).toHaveLength(Object.keys(NutritionKey).length);
+    expect(result).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: 'PROTEIN',
+          value: NutritionKey.PROTEIN,
+          label: 'Proteines',
+        }),
+      ]),
+    );
+  });
+});

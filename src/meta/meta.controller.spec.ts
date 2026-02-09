@@ -4,6 +4,7 @@ import { MetaService } from './meta.service';
 
 const mockMetaService = {
   getQuantityUnits: jest.fn(),
+  getNutritionKeys: jest.fn(),
 };
 
 describe('MetaController', () => {
@@ -29,5 +30,19 @@ describe('MetaController', () => {
     expect(controller.getQuantityUnits()).toEqual(payload);
     expect(mockMetaService.getQuantityUnits).toHaveBeenCalled();
   });
-});
 
+  it('should return nutrition keys metadata from service', () => {
+    const payload = [
+      {
+        key: 'PROTEIN',
+        value: 'PROTEIN',
+        label: 'Proteines',
+        allowedUnits: ['G', 'MG'],
+      },
+    ];
+    mockMetaService.getNutritionKeys.mockReturnValue(payload);
+
+    expect(controller.getNutritionKeys()).toEqual(payload);
+    expect(mockMetaService.getNutritionKeys).toHaveBeenCalled();
+  });
+});

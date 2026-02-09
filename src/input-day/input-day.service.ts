@@ -16,6 +16,9 @@ import { CreateInputDayItemsDto } from './dto/create-input-day-items.dto';
 import { UpdateInputDayItemDto } from './dto/update-input-day-item.dto';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
 import { NutritionValue } from 'src/nutrition-value/entities/nutrition-value.entity';
+import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
+import { NutritionReference } from 'src/nutrition-value/enums/nutrition-reference.enum';
+import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
 
 type MacroTotals = {
   proteins: number;
@@ -419,15 +422,14 @@ export class InputDayService {
     return this.roundMacroTotals(
       values.reduce<MacroTotals>(
         (acc, nv) => {
-          const normalized = this.normalizeLabel(nv.label);
           const amount = this.computeScaledAmount(nv, qty);
 
-          if (normalized.includes('prote') || normalized.includes('protein')) {
-            acc.proteins += amount;
-          } else if (normalized.includes('glucid') || normalized.includes('carb')) {
-            acc.carbs += amount;
-          } else if (normalized.includes('lipid') || normalized.includes('fat')) {
-            acc.lipids += amount;
+          if (nv.nutritionKey === NutritionKey.PROTEIN) {
+            acc.proteins += this.toGrams(amount, nv.unit);
+          } else if (nv.nutritionKey === NutritionKey.CARBOHYDRATE) {
+            acc.carbs += this.toGrams(amount, nv.unit);
+          } else if (nv.nutritionKey === NutritionKey.FAT) {
+            acc.lipids += this.toGrams(amount, nv.unit);
           }
 
           return acc;
@@ -438,15 +440,27 @@ export class InputDayService {
   }
 
   private computeScaledAmount(nv: NutritionValue, qty: number): number {
-    const divisor = nv.per && nv.per > 0 ? nv.per : 1;
+    const divisor = this.getReferenceDivisor(nv.reference);
     return (nv.amount * qty) / divisor;
   }
 
-  private normalizeLabel(label: string): string {
-    return label
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
+  private getReferenceDivisor(reference: NutritionReference): number {
+    if (reference === NutritionReference.PER_100G || reference === NutritionReference.PER_100ML) {
+      return 100;
+    }
+    return 100;
+  }
+
+  private toGrams(amount: number, unit: NutritionUnit): number {
+    if (unit === NutritionUnit.G) {
+      return amount;
+    }
+
+    if (unit === NutritionUnit.MG) {
+      return amount / 1000;
+    }
+
+    return 0;
   }
 
   private roundMacroTotals(totals: MacroTotals): MacroTotals {
