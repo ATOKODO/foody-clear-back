@@ -62,6 +62,7 @@ describe('ProductService', () => {
         unitType: 'Paquet',
         quantityPerUnit: 500,
         quantityUnit: 'g',
+        quantityNormalized: 500,
         price: 3.99,
         url: 'http://example.com',
         memo: 'test',

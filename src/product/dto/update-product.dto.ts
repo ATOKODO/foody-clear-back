@@ -7,11 +7,17 @@ import {
   IsArray,
   ArrayNotEmpty,
   ValidateNested,
+  IsEnum,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { UpdateNutritionValueDto } from 'src/nutrition-value/dto/update-nutrition-value.dto';
+import { QuantityUnit } from '../enums/quantity-unit.enum';
 
 export class UpdateProductDto extends PartialType(CreateProductDto) {
+  @IsOptional()
+  @IsEnum(QuantityUnit)
+  readonly quantityUnit?: QuantityUnit;
+
   @IsOptional()
   @IsNumber()
   readonly categoryId?: number;

@@ -8,6 +8,36 @@ import { NutritionValue } from 'src/nutrition-value/entities/nutrition-value.ent
 import { Tag } from 'src/tag/entities/tag.entity';
 import { In, Repository } from 'typeorm';
 import { Product } from './entities/product.entity';
+import { QuantityUnit } from './enums/quantity-unit.enum';
+
+const MASS_TO_G_FACTOR: Partial<Record<QuantityUnit, number>> = {
+  [QuantityUnit.MG]: 0.001,
+  [QuantityUnit.G]: 1,
+  [QuantityUnit.KG]: 1000,
+};
+
+const VOLUME_TO_ML_FACTOR: Partial<Record<QuantityUnit, number>> = {
+  [QuantityUnit.ML]: 1,
+  [QuantityUnit.L]: 1000,
+};
+
+function normalizeQuantity(quantityPerUnit: number, quantityUnit: QuantityUnit): number {
+  const massFactor = MASS_TO_G_FACTOR[quantityUnit];
+  if (massFactor != null) {
+    return quantityPerUnit * massFactor;
+  }
+
+  const volumeFactor = VOLUME_TO_ML_FACTOR[quantityUnit];
+  if (volumeFactor != null) {
+    return quantityPerUnit * volumeFactor;
+  }
+
+  if (quantityUnit === QuantityUnit.UNIT || quantityUnit === QuantityUnit.PACK) {
+    return quantityPerUnit;
+  }
+
+  throw new BadRequestException(`Unsupported quantity unit: ${quantityUnit}`);
+}
 
 @Injectable()
 export class ProductService {
@@ -44,6 +74,8 @@ export class ProductService {
       nutritionValuesCreated,
     } = createProductDto;
 
+    const quantityNormalized = normalizeQuantity(quantityPerUnit, quantityUnit);
+
     let category: Category | null = null;
     // Si l'utilisateur a fourni un categoryId, on tente de récupérer la Category
     if (categoryId != null) {
@@ -76,6 +108,7 @@ export class ProductService {
       unitType,
       quantityPerUnit,
       quantityUnit,
+      quantityNormalized,
       price,
       url,
       memo,
@@ -138,6 +171,16 @@ export class ProductService {
 
     // 3) Mise à jour des champs simples (name, price, barcode…)
     Object.assign(product, simpleUpdates);
+
+    if (
+      updateProductDto.quantityPerUnit != null ||
+      updateProductDto.quantityUnit != null
+    ) {
+      product.quantityNormalized = normalizeQuantity(
+        product.quantityPerUnit,
+        product.quantityUnit,
+      );
+    }
 
     // 4) Gestion fine de la catégorie
     if (clearCategory) {

@@ -14,6 +14,7 @@ import { Tag } from '../../tag/entities/tag.entity';
 import { GenericProduct } from '../../generic-product/entities/generic-product.entity';
 import { NutritionValue } from '../../nutrition-value/entities/nutrition-value.entity';
 import { Inventory } from '../../inventory/entities/inventory.entity';
+import { QuantityUnit } from '../enums/quantity-unit.enum';
 
 @Entity()
 export class Product {
@@ -42,8 +43,11 @@ export class Product {
   @Column('float')
   quantityPerUnit: number;
 
-  @Column()
-  quantityUnit: string; // ex: "g", "kg", "L"
+  @Column({ type: 'enum', enum: QuantityUnit })
+  quantityUnit: QuantityUnit;
+
+  @Column('float')
+  quantityNormalized: number;
 
   @Column('float', { nullable: true })
   price: number;
