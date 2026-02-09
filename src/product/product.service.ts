@@ -173,8 +173,12 @@ export class ProductService {
     Object.assign(product, simpleUpdates);
 
     if (
-      updateProductDto.quantityPerUnit != null ||
-      updateProductDto.quantityUnit != null
+      product.quantityUnit != null &&
+      (
+        product.quantityNormalized == null ||
+        updateProductDto.quantityPerUnit != null ||
+        updateProductDto.quantityUnit != null
+      )
     ) {
       product.quantityNormalized = normalizeQuantity(
         product.quantityPerUnit,

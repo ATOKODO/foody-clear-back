@@ -14,7 +14,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
                     username: configService.getOrThrow('POSTGRES_USER'),
                     password: configService.getOrThrow('POSTGRES_PASSWORD'),
                     autoLoadEntities: true,
-                    synchronize: configService.getOrThrow('SYNC'),
+                    synchronize: String(configService.getOrThrow('SYNC')).toLowerCase() === 'true',
                     }),
                 inject: [ConfigService] })
     ]

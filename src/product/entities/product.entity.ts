@@ -43,10 +43,10 @@ export class Product {
   @Column('float')
   quantityPerUnit: number;
 
-  @Column({ type: 'enum', enum: QuantityUnit })
-  quantityUnit: QuantityUnit;
+  @Column({ type: 'enum', enum: QuantityUnit, nullable: true })
+  quantityUnit: QuantityUnit | null;
 
-  @Column('float')
+  @Column('float', { nullable: true })
   quantityNormalized: number;
 
   @Column('float', { nullable: true })
