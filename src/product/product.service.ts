@@ -9,6 +9,8 @@ import { Tag } from 'src/tag/entities/tag.entity';
 import { In, Repository } from 'typeorm';
 import { Product } from './entities/product.entity';
 import { QuantityUnit } from './enums/quantity-unit.enum';
+import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
+import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
 
 const MASS_TO_G_FACTOR: Partial<Record<QuantityUnit, number>> = {
   [QuantityUnit.MG]: 0.001,
@@ -19,6 +21,18 @@ const MASS_TO_G_FACTOR: Partial<Record<QuantityUnit, number>> = {
 const VOLUME_TO_ML_FACTOR: Partial<Record<QuantityUnit, number>> = {
   [QuantityUnit.ML]: 1,
   [QuantityUnit.L]: 1000,
+};
+
+const ALLOWED_UNITS_BY_KEY: Record<NutritionKey, NutritionUnit[]> = {
+  [NutritionKey.ENERGY_KCAL]: [NutritionUnit.KCAL],
+  [NutritionKey.ENERGY_KJ]: [NutritionUnit.KJ],
+  [NutritionKey.FAT]: [NutritionUnit.G, NutritionUnit.MG],
+  [NutritionKey.SATURATED_FAT]: [NutritionUnit.G, NutritionUnit.MG],
+  [NutritionKey.CARBOHYDRATE]: [NutritionUnit.G, NutritionUnit.MG],
+  [NutritionKey.SUGARS]: [NutritionUnit.G, NutritionUnit.MG],
+  [NutritionKey.PROTEIN]: [NutritionUnit.G, NutritionUnit.MG],
+  [NutritionKey.FIBER]: [NutritionUnit.G, NutritionUnit.MG],
+  [NutritionKey.SALT]: [NutritionUnit.G, NutritionUnit.MG],
 };
 
 function normalizeQuantity(quantityPerUnit: number, quantityUnit: QuantityUnit): number {
@@ -120,12 +134,13 @@ export class ProductService {
 
     // nutrition values must be saved after the product exists
     if (nutritionValuesCreated?.length) {
-      const values = nutritionValuesCreated.map((nv) =>
-        this.nutritionValueRepo.create({
+      const values = nutritionValuesCreated.map((nv) => {
+        this.assertNutritionUnitMatchesKey(nv.nutritionKey, nv.unit);
+        return this.nutritionValueRepo.create({
           ...nv,
           product: savedProduct,
-        }),
-      );
+        });
+      });
       await this.nutritionValueRepo.save(values);
       savedProduct.nutritionValues = values;
     }
@@ -237,9 +252,14 @@ export class ProductService {
           if (!current) {
             throw new BadRequestException(`NutritionValue #${id} n'appartient pas au produit`);
           }
+          this.assertNutritionUnitMatchesKey(
+            rest.nutritionKey ?? current.nutritionKey,
+            rest.unit ?? current.unit,
+          );
           Object.assign(current, rest);
           toPersist.push(current);
         } else {
+          this.assertNutritionUnitMatchesKey(rest.nutritionKey, rest.unit);
           const created = this.nutritionValueRepo.create({ ...rest, product });
           existing.push(created);
           toPersist.push(created);
@@ -266,5 +286,21 @@ export class ProductService {
 
     // 2) On supprime l'entité
     return this.productRepo.remove(product);
+  }
+
+  private assertNutritionUnitMatchesKey(
+    key: NutritionKey | null | undefined,
+    unit: NutritionUnit | null | undefined,
+  ): void {
+    if (key == null || unit == null) {
+      return;
+    }
+
+    const allowedUnits = ALLOWED_UNITS_BY_KEY[key] ?? [];
+    if (!allowedUnits.includes(unit)) {
+      throw new BadRequestException(
+        `Invalid unit ${unit} for nutrition key ${key}. Allowed units: ${allowedUnits.join(', ')}`,
+      );
+    }
   }
 }

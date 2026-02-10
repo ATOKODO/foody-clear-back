@@ -1,6 +1,6 @@
 import { Type } from "class-transformer";
 import { IsString, IsOptional, IsInt, IsArray, IsNumber, IsUrl, ValidateNested, IsEnum } from "class-validator";
-import { CreateNutritionValueDto } from "src/nutrition-value/dto/create-nutrition-value.dto";
+import { CreateProductNutritionValueDto } from './create-product-nutrition-value.dto';
 import { QuantityUnit } from "../enums/quantity-unit.enum";
 export class CreateProductDto {
   @IsString()
@@ -47,6 +47,6 @@ export class CreateProductDto {
   @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
-  @Type(() => CreateNutritionValueDto)
-  nutritionValuesCreated?: CreateNutritionValueDto[];
+  @Type(() => CreateProductNutritionValueDto)
+  nutritionValuesCreated?: CreateProductNutritionValueDto[];
 }

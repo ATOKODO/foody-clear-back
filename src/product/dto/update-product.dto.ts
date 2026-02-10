@@ -10,7 +10,7 @@ import {
   IsEnum,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { UpdateNutritionValueDto } from 'src/nutrition-value/dto/update-nutrition-value.dto';
+import { UpdateProductNutritionValueDto } from './update-product-nutrition-value.dto';
 import { QuantityUnit } from '../enums/quantity-unit.enum';
 
 export class UpdateProductDto extends PartialType(CreateProductDto) {
@@ -39,6 +39,6 @@ export class UpdateProductDto extends PartialType(CreateProductDto) {
   @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
-  @Type(() => UpdateNutritionValueDto)
-  nutritionValuesUpdated?: UpdateNutritionValueDto[];
+  @Type(() => UpdateProductNutritionValueDto)
+  nutritionValuesUpdated?: UpdateProductNutritionValueDto[];
 }
