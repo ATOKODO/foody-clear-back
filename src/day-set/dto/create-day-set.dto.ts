@@ -3,27 +3,23 @@ import {
   ArrayUnique,
   IsArray,
   IsInt,
-  IsNumber,
   IsOptional,
   IsString,
   Min,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { CreateTargetNutritionValueDto } from 'src/nutrition-value/dto/create-target-nutrition-value.dto';
 
 export class CreateDaySetDto {
   @IsString()
   title: string;
 
-  @IsNumber()
-  @Min(0)
-  proteins: number;
-
-  @IsNumber()
-  @Min(0)
-  carbs: number;
-
-  @IsNumber()
-  @Min(0)
-  lipids: number;
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateTargetNutritionValueDto)
+  nutritionValues?: CreateTargetNutritionValueDto[];
 
   @IsOptional()
   @IsArray()

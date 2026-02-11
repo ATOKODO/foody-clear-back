@@ -4,12 +4,14 @@ import {
   IsArray,
   IsEnum,
   IsInt,
-  IsNumber,
   IsOptional,
   IsString,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import { CycleDurationType } from '../entities/cycle.entity';
+import { Type } from 'class-transformer';
+import { CreateTargetNutritionValueDto } from 'src/nutrition-value/dto/create-target-nutrition-value.dto';
 
 export class CreateCycleDto {
   @IsString()
@@ -18,17 +20,11 @@ export class CreateCycleDto {
   @IsString()
   color: string;
 
-  @IsNumber()
-  @Min(0)
-  proteins: number;
-
-  @IsNumber()
-  @Min(0)
-  carbs: number;
-
-  @IsNumber()
-  @Min(0)
-  lipids: number;
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateTargetNutritionValueDto)
+  nutritionValues?: CreateTargetNutritionValueDto[];
 
   @IsInt()
   @Min(0)

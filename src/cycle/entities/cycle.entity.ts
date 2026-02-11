@@ -8,6 +8,7 @@ import {
 } from 'typeorm';
 import { DaySet } from '../../day-set/entities/day-set.entity';
 import { CycleAssignment } from '../../cycle-assignment/entities/cycle-assignment.entity';
+import { NutritionValue } from '../../nutrition-value/entities/nutrition-value.entity';
 
 export enum CycleDurationType {
   JOUR = 'jour',
@@ -26,14 +27,11 @@ export class Cycle {
   @Column()
   color: string;
 
-  @Column('float')
-  proteins: number;
-
-  @Column('float')
-  carbs: number;
-
-  @Column('float')
-  lipids: number;
+  @OneToMany(() => NutritionValue, (nutritionValue) => nutritionValue.cycle, {
+    cascade: true,
+    eager: true,
+  })
+  nutritionValues: NutritionValue[];
 
   @Column('int')
   durationCount: number;

@@ -1,5 +1,6 @@
-import { Column, Entity, ManyToMany, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, ManyToMany, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
 import { DaySet } from '../../day-set/entities/day-set.entity';
+import { NutritionValue } from '../../nutrition-value/entities/nutrition-value.entity';
 
 @Entity()
 export class Slot {
@@ -15,14 +16,11 @@ export class Slot {
   @Column('int', { default: 0 })
   sortOrder: number;
 
-  @Column('float', { default: 0 })
-  proteins: number;
-
-  @Column('float', { default: 0 })
-  carbs: number;
-
-  @Column('float', { default: 0 })
-  lipids: number;
+  @OneToMany(() => NutritionValue, (nutritionValue) => nutritionValue.slot, {
+    cascade: true,
+    eager: true,
+  })
+  nutritionValues: NutritionValue[];
 
   @ManyToMany(() => DaySet, (daySet) => daySet.slots)
   daySets: DaySet[];

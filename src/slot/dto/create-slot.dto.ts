@@ -1,4 +1,13 @@
-import { IsInt, IsNumber, IsString, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  IsArray,
+  IsInt,
+  IsOptional,
+  IsString,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { CreateTargetNutritionValueDto } from 'src/nutrition-value/dto/create-target-nutrition-value.dto';
 
 export class CreateSlotDto {
   @IsString()
@@ -11,15 +20,9 @@ export class CreateSlotDto {
   @Min(0)
   sortOrder: number;
 
-  @IsNumber()
-  @Min(0)
-  proteins: number;
-
-  @IsNumber()
-  @Min(0)
-  carbs: number;
-
-  @IsNumber()
-  @Min(0)
-  lipids: number;
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateTargetNutritionValueDto)
+  nutritionValues?: CreateTargetNutritionValueDto[];
 }

@@ -71,6 +71,7 @@ export class InputDayService {
       .createQueryBuilder('item')
       .leftJoinAndSelect('item.inputDay', 'inputDay')
       .leftJoinAndSelect('item.slot', 'slot')
+      .leftJoinAndSelect('slot.nutritionValues', 'slotNutritionValues')
       .leftJoinAndSelect('item.product', 'product')
       .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
       .where('inputDay.dateLocal = :dateLocal', { dateLocal: normalizedDateLocal })
@@ -95,11 +96,7 @@ export class InputDayService {
             slotKey: item.slot.key,
             title: item.slot.title,
             sortOrder: item.slot.sortOrder,
-            targets: {
-              proteins: item.slot.proteins,
-              carbs: item.slot.carbs,
-              lipids: item.slot.lipids,
-            },
+            targets: this.extractMacroTotals(item.slot.nutritionValues),
           }
         : this.resolveFallbackSlot(slotKey);
 
@@ -164,11 +161,7 @@ export class InputDayService {
     );
 
     const targets = context.daySet
-      ? {
-          proteins: context.daySet.proteins,
-          carbs: context.daySet.carbs,
-          lipids: context.daySet.lipids,
-        }
+      ? this.extractMacroTotals(context.daySet.nutritionValues)
       : null;
 
     return {
@@ -261,8 +254,11 @@ export class InputDayService {
     const assignment = await this.assignmentRepo
       .createQueryBuilder('assignment')
       .leftJoinAndSelect('assignment.cycle', 'cycle')
+      .leftJoinAndSelect('cycle.nutritionValues', 'cycleNutritionValues')
       .leftJoinAndSelect('cycle.daySets', 'daySet')
+      .leftJoinAndSelect('daySet.nutritionValues', 'daySetNutritionValues')
       .leftJoinAndSelect('daySet.slots', 'slot')
+      .leftJoinAndSelect('slot.nutritionValues', 'slotNutritionValues')
       .where('assignment.startDateLocal <= :dateLocal', { dateLocal })
       .andWhere('assignment.endDateLocal >= :dateLocal', { dateLocal })
       .orderBy('assignment.startDateLocal', 'DESC')
@@ -290,11 +286,7 @@ export class InputDayService {
             slotKey: slot.key,
             title: slot.title,
             sortOrder: slot.sortOrder,
-            targets: {
-              proteins: slot.proteins,
-              carbs: slot.carbs,
-              lipids: slot.lipids,
-            },
+            targets: this.extractMacroTotals(slot.nutritionValues),
           }))
       : [...DEFAULT_SLOTS];
 
@@ -432,6 +424,24 @@ export class InputDayService {
             acc.lipids += this.toGrams(amount, nv.unit);
           }
 
+          return acc;
+        },
+        { proteins: 0, carbs: 0, lipids: 0 },
+      ),
+    );
+  }
+
+  private extractMacroTotals(values: NutritionValue[] | null | undefined): MacroTotals {
+    return this.roundMacroTotals(
+      (values ?? []).reduce<MacroTotals>(
+        (acc, nv) => {
+          if (nv.nutritionKey === NutritionKey.PROTEIN) {
+            acc.proteins += this.toGrams(nv.amount, nv.unit);
+          } else if (nv.nutritionKey === NutritionKey.CARBOHYDRATE) {
+            acc.carbs += this.toGrams(nv.amount, nv.unit);
+          } else if (nv.nutritionKey === NutritionKey.FAT) {
+            acc.lipids += this.toGrams(nv.amount, nv.unit);
+          }
           return acc;
         },
         { proteins: 0, carbs: 0, lipids: 0 },
