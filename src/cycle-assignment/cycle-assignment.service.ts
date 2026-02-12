@@ -44,6 +44,7 @@ export class CycleAssignmentService {
 
   findAll(): Promise<CycleAssignment[]> {
     return this.assignmentRepo.find({
+      relations: { cycle: true },
       order: { startDateLocal: 'ASC', id: 'ASC' },
     });
   }
@@ -58,6 +59,7 @@ export class CycleAssignmentService {
 
     return this.assignmentRepo
       .createQueryBuilder('assignment')
+      .leftJoinAndSelect('assignment.cycle', 'cycle')
       .where('assignment.startDateLocal <= :toDateLocal', {
         toDateLocal: normalizedToDateLocal,
       })
@@ -70,7 +72,10 @@ export class CycleAssignmentService {
   }
 
   async findOne(id: number): Promise<CycleAssignment> {
-    const assignment = await this.assignmentRepo.findOne({ where: { id } });
+    const assignment = await this.assignmentRepo.findOne({
+      where: { id },
+      relations: { cycle: true },
+    });
     if (!assignment) {
       throw new NotFoundException(`CycleAssignment with id ${id} not found`);
     }

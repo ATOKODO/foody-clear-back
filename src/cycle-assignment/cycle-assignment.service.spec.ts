@@ -52,6 +52,7 @@ describe('CycleAssignmentService', () => {
   it('returns assignments intersecting an inclusive date range', async () => {
     const expected = [{ id: 1 }] as CycleAssignment[];
     const qb = {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
@@ -63,6 +64,7 @@ describe('CycleAssignmentService', () => {
     const result = await service.getAssignmentsInRange('2026-02-01', '2026-02-10');
 
     expect(assignmentRepo.createQueryBuilder).toHaveBeenCalledWith('assignment');
+    expect(qb.leftJoinAndSelect).toHaveBeenCalledWith('assignment.cycle', 'cycle');
     expect(qb.where).toHaveBeenCalledWith('assignment.startDateLocal <= :toDateLocal', {
       toDateLocal: '2026-02-10',
     });
