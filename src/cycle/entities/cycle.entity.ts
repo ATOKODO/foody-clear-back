@@ -37,6 +37,7 @@ export class Cycle {
   @Column({
     type: 'enum',
     enum: CycleColor,
+    default: CycleColor.BLUE,
   })
   color: CycleColor;
 
