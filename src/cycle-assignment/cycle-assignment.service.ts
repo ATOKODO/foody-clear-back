@@ -48,6 +48,27 @@ export class CycleAssignmentService {
     });
   }
 
+  async getAssignmentsInRange(
+    fromDateLocal: string,
+    toDateLocal: string,
+  ): Promise<CycleAssignment[]> {
+    const normalizedFromDateLocal = this.validateDateLocal(fromDateLocal, 'fromDateLocal');
+    const normalizedToDateLocal = this.validateDateLocal(toDateLocal, 'toDateLocal');
+    this.ensureDateRange(normalizedFromDateLocal, normalizedToDateLocal);
+
+    return this.assignmentRepo
+      .createQueryBuilder('assignment')
+      .where('assignment.startDateLocal <= :toDateLocal', {
+        toDateLocal: normalizedToDateLocal,
+      })
+      .andWhere('assignment.endDateLocal >= :fromDateLocal', {
+        fromDateLocal: normalizedFromDateLocal,
+      })
+      .orderBy('assignment.startDateLocal', 'ASC')
+      .addOrderBy('assignment.id', 'ASC')
+      .getMany();
+  }
+
   async findOne(id: number): Promise<CycleAssignment> {
     const assignment = await this.assignmentRepo.findOne({ where: { id } });
     if (!assignment) {
