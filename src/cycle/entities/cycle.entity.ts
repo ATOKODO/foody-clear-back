@@ -16,6 +16,16 @@ export enum CycleDurationType {
   MOIS = 'mois',
 }
 
+export enum CycleColor {
+  RED = 'red',
+  BLUE = 'blue',
+  GREEN = 'green',
+  YELLOW = 'yellow',
+  ORANGE = 'orange',
+  PURPLE = 'purple',
+  PINK = 'pink',
+}
+
 @Entity()
 export class Cycle {
   @PrimaryGeneratedColumn()
@@ -24,8 +34,11 @@ export class Cycle {
   @Column()
   title: string;
 
-  @Column()
-  color: string;
+  @Column({
+    type: 'enum',
+    enum: CycleColor,
+  })
+  color: CycleColor;
 
   @OneToMany(() => NutritionValue, (nutritionValue) => nutritionValue.cycle, {
     cascade: true,

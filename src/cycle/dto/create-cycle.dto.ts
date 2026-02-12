@@ -9,7 +9,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { CycleDurationType } from '../entities/cycle.entity';
+import { CycleColor, CycleDurationType } from '../entities/cycle.entity';
 import { Type } from 'class-transformer';
 import { CreateTargetNutritionValueDto } from 'src/nutrition-value/dto/create-target-nutrition-value.dto';
 
@@ -17,8 +17,8 @@ export class CreateCycleDto {
   @IsString()
   title: string;
 
-  @IsString()
-  color: string;
+  @IsEnum(CycleColor)
+  color: CycleColor;
 
   @IsOptional()
   @IsArray()
