@@ -16,6 +16,12 @@ export class Slot {
   @Column('int', { default: 0 })
   sortOrder: number;
 
+  @Column({ type: 'time', nullable: true })
+  startTime: string | null;
+
+  @Column({ type: 'time', nullable: true })
+  endTime: string | null;
+
   @OneToMany(() => NutritionValue, (nutritionValue) => nutritionValue.slot, {
     cascade: true,
     eager: true,
