@@ -34,6 +34,20 @@ type SlotDescriptor = {
   targets: MacroTotals | null;
 };
 
+type InputDayItemSummary = {
+  id: number;
+  productId: number;
+  productName: string;
+  qty: number;
+  insertedAt: string;
+  macros: MacroTotals;
+};
+
+type InputDayItemsBySlotEntry = {
+  slot: SlotDescriptor;
+  items: InputDayItemSummary[];
+};
+
 type DayContext = {
   assignment: CycleAssignment | null;
   daySet: DaySet | null;
@@ -79,7 +93,7 @@ export class InputDayService {
       .getMany();
 
     const items = this.filterItemsByContext(allItems, context);
-    const slotMap = new Map<string, { descriptor: SlotDescriptor; items: any[] }>();
+    const slotMap = new Map<string, { descriptor: SlotDescriptor; items: InputDayItemSummary[] }>();
 
     context.slots.forEach((slot) => {
       slotMap.set(slot.slotKey, {
@@ -118,7 +132,7 @@ export class InputDayService {
       });
     });
 
-    const itemsBySlot = Array.from(slotMap.values())
+    const itemsBySlot: InputDayItemsBySlotEntry[] = Array.from(slotMap.values())
       .sort(
         (a, b) =>
           a.descriptor.sortOrder - b.descriptor.sortOrder ||
@@ -128,6 +142,16 @@ export class InputDayService {
         slot: entry.descriptor,
         items: entry.items,
       }));
+
+    const resolvedSlots = itemsBySlot.map((entry) => entry.slot);
+
+    const itemsByKey = itemsBySlot.reduce<Record<string, InputDayItemsBySlotEntry>>(
+      (acc, entry) => {
+        acc[entry.slot.slotKey] = entry;
+        return acc;
+      },
+      {},
+    );
 
     const totalsBySlot = itemsBySlot.map((entry) => {
       const totals = entry.items.reduce<MacroTotals>(
@@ -186,11 +210,12 @@ export class InputDayService {
             id: context.daySet.id,
             title: context.daySet.title,
             targets,
-            slots: context.slots,
+            slots: resolvedSlots,
           }
         : null,
-      slots: context.slots,
+      slots: resolvedSlots,
       itemsBySlot,
+      itemsByKey,
       totalsMacros: {
         bySlot: totalsBySlot,
         dayTotal,
@@ -282,16 +307,19 @@ export class InputDayService {
     const orderedDaySets = this.getOrderedCycleDaySets(assignment.cycle.daySets, assignment.cycle.daySetOrder);
     const activeDaySet =
       orderedDaySets.length > 0 ? orderedDaySets[dayIndex % orderedDaySets.length] : null;
+    const activeDaySetSlots = activeDaySet?.slots ?? [];
     const slots = activeDaySet
-      ? [...(activeDaySet.slots ?? [])]
-          .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
-          .map<SlotDescriptor>((slot) => ({
-            slotId: slot.id,
-            slotKey: slot.key,
-            title: slot.title,
-            sortOrder: slot.sortOrder,
-            targets: this.extractMacroTotals(slot.nutritionValues),
-          }))
+      ? activeDaySetSlots.length > 0
+        ? [...activeDaySetSlots]
+            .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+            .map<SlotDescriptor>((slot) => ({
+              slotId: slot.id,
+              slotKey: slot.key,
+              title: slot.title,
+              sortOrder: slot.sortOrder,
+              targets: this.extractMacroTotals(slot.nutritionValues),
+            }))
+        : [...DEFAULT_SLOTS]
       : [...DEFAULT_SLOTS];
 
     return {
@@ -329,6 +357,10 @@ export class InputDayService {
     }
 
     const allowedSlotIds = new Set((context.daySet.slots ?? []).map((slot) => slot.id));
+    if (allowedSlotIds.size === 0) {
+      return items;
+    }
+
     return items.filter((item) => item.slot && allowedSlotIds.has(item.slot.id));
   }
 
@@ -537,6 +569,10 @@ export class InputDayService {
     }
 
     const allowedSlotIds = new Set((context.daySet.slots ?? []).map((slot) => slot.id));
+    if (allowedSlotIds.size === 0) {
+      return;
+    }
+
     if (!allowedSlotIds.has(item.slot.id)) {
       throw new BadRequestException(
         `InputDayItem #${item.id} slotId ${item.slot.id} does not belong to active DaySet`,
