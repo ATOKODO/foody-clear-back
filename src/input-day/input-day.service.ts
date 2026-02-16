@@ -110,6 +110,10 @@ export class InputDayService {
         productId: item.product.id,
         productName: item.product.name,
         qty: item.qty,
+        insertedAt:
+          item.insertedAt instanceof Date
+            ? item.insertedAt.toISOString()
+            : String(item.insertedAt),
         macros,
       });
     });
