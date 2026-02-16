@@ -1,4 +1,10 @@
-import { Column, Entity, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
 import { Product } from '../../product/entities/product.entity';
 import { Slot } from '../../slot/entities/slot.entity';
 import { InputDay } from './input-day.entity';
@@ -34,4 +40,7 @@ export class InputDayItem {
 
   @Column('float')
   qty: number;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  insertedAt: Date;
 }
