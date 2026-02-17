@@ -35,8 +35,6 @@ type SlotDescriptor = {
 
 type InputDayItemSummary = {
   id: number;
-  slotId: number | null;
-  slotKey: string;
   productId: number;
   productName: string;
   qty: number;
@@ -87,36 +85,6 @@ const MASS_NUTRITION_KEYS = new Set<NutritionKey>([
   NutritionKey.SALT,
 ]);
 
-const DEFAULT_SLOTS: SlotDescriptor[] = [
-  {
-    slotId: null,
-    slotKey: 'morning',
-    title: 'Matin',
-    sortOrder: 0,
-    startTime: null,
-    endTime: null,
-    nutritionValue: null,
-  },
-  {
-    slotId: null,
-    slotKey: 'noon',
-    title: 'Midi',
-    sortOrder: 1,
-    startTime: null,
-    endTime: null,
-    nutritionValue: null,
-  },
-  {
-    slotId: null,
-    slotKey: 'evening',
-    title: 'Soir',
-    sortOrder: 2,
-    startTime: null,
-    endTime: null,
-    nutritionValue: null,
-  },
-];
-
 @Injectable()
 export class InputDayService {
   constructor(
@@ -131,6 +99,9 @@ export class InputDayService {
 
     @InjectRepository(Product)
     private readonly productRepo: Repository<Product>,
+
+    @InjectRepository(Slot)
+    private readonly slotRepo: Repository<Slot>,
   ) {}
 
   async getInputDay(dateLocal: string, timezone = 'UTC') {
@@ -140,18 +111,19 @@ export class InputDayService {
     const allItems = await this.inputDayItemRepo
       .createQueryBuilder('item')
       .leftJoinAndSelect('item.inputDay', 'inputDay')
-      .leftJoinAndSelect('item.slot', 'slot')
-      .leftJoinAndSelect('slot.nutritionValues', 'slotNutritionValues')
       .leftJoinAndSelect('item.product', 'product')
       .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
       .where('inputDay.dateLocal = :dateLocal', { dateLocal: normalizedDateLocal })
       .orderBy('item.id', 'ASC')
       .getMany();
 
-    const items = this.filterItemsByContext(allItems, context);
+    const items = this.filterItemsByContext(allItems);
+    const orderedSlots = [...context.slots].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title),
+    );
     const slotMap = new Map<string, { descriptor: SlotDescriptor; items: InputDayItemSummary[] }>();
 
-    context.slots.forEach((slot) => {
+    orderedSlots.forEach((slot) => {
       slotMap.set(slot.slotKey, {
         descriptor: slot,
         items: [],
@@ -161,39 +133,29 @@ export class InputDayService {
     const flattenedItems: InputDayItemSummary[] = [];
 
     items.forEach((item) => {
-      const slotKey = item.slot?.key ?? item.slotKey ?? 'unknown';
-      const descriptor: SlotDescriptor = item.slot
-        ? this.buildSlotDescriptor(item.slot)
-        : this.resolveFallbackSlot(slotKey);
-
-      if (!slotMap.has(slotKey)) {
-        slotMap.set(slotKey, { descriptor, items: [] });
-      }
-
+      const insertedAtIso =
+        item.insertedAt instanceof Date
+          ? item.insertedAt.toISOString()
+          : String(item.insertedAt);
       const nutritionValue = this.computeItemNutritionValue(item.product, item.qty);
       const summary: InputDayItemSummary = {
         id: item.id,
-        slotId: item.slot?.id ?? null,
-        slotKey,
         productId: item.product.id,
         productName: item.product.name,
         qty: item.qty,
-        insertedAt:
-          item.insertedAt instanceof Date
-            ? item.insertedAt.toISOString()
-            : String(item.insertedAt),
+        insertedAt: insertedAtIso,
         nutritionValue,
       };
 
-      slotMap.get(slotKey)?.items.push(summary);
       flattenedItems.push(summary);
+
+      const matchingSlot = this.resolveSlotForInsertedAt(item.insertedAt, orderedSlots, timezone);
+      if (matchingSlot) {
+        slotMap.get(matchingSlot.slotKey)?.items.push(summary);
+      }
     });
 
-    const sortedSlotEntries = Array.from(slotMap.values()).sort(
-      (a, b) =>
-        a.descriptor.sortOrder - b.descriptor.sortOrder ||
-        a.descriptor.title.localeCompare(b.descriptor.title),
-    );
+    const sortedSlotEntries = Array.from(slotMap.values());
 
     const daySetTargets = context.daySet
       ? this.asNullableNutritionTotals(this.extractNutritionTotals(context.daySet.nutritionValues))
@@ -280,7 +242,6 @@ export class InputDayService {
     const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
     const item = await this.findItemOrFail(itemId);
     this.assertItemDate(item, normalizedDateLocal);
-    await this.assertItemSlotMatchesDayContext(normalizedDateLocal, item);
 
     if (dto.qty <= 0) {
       throw new BadRequestException('qty must be greater than 0');
@@ -294,7 +255,6 @@ export class InputDayService {
     const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
     const item = await this.findItemOrFail(itemId);
     this.assertItemDate(item, normalizedDateLocal);
-    await this.assertItemSlotMatchesDayContext(normalizedDateLocal, item);
     await this.inputDayItemRepo.remove(item);
   }
 
@@ -318,7 +278,7 @@ export class InputDayService {
         assignment: null,
         daySet: null,
         dayIndex: null,
-        slots: DEFAULT_SLOTS.map((slot) => ({ ...slot })),
+        slots: [],
       };
     }
 
@@ -335,7 +295,7 @@ export class InputDayService {
       ? [...activeDaySetSlots]
           .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
           .map((slot) => this.buildSlotDescriptor(slot))
-      : DEFAULT_SLOTS.map((slot) => ({ ...slot }));
+      : [];
 
     return {
       assignment,
@@ -366,17 +326,8 @@ export class InputDayService {
     return ordered;
   }
 
-  private filterItemsByContext(items: InputDayItem[], context: DayContext): InputDayItem[] {
-    if (!context.daySet) {
-      return items.filter((item) => !item.slot);
-    }
-
-    const allowedSlotIds = new Set((context.daySet.slots ?? []).map((slot) => slot.id));
-    if (allowedSlotIds.size === 0) {
-      return [];
-    }
-
-    return items.filter((item) => item.slot && allowedSlotIds.has(item.slot.id));
+  private filterItemsByContext(items: InputDayItem[]): InputDayItem[] {
+    return items;
   }
 
   private computeDayIndex(startDateLocal: string, dateLocal: string): number {
@@ -391,23 +342,6 @@ export class InputDayService {
       throw new BadRequestException(`${field} must be a local date in YYYY-MM-DD format`);
     }
     return dt.toFormat('yyyy-LL-dd');
-  }
-
-  private resolveFallbackSlot(slotKey: string): SlotDescriptor {
-    const defaultSlot = DEFAULT_SLOTS.find((slot) => slot.slotKey === slotKey);
-    if (defaultSlot) {
-      return { ...defaultSlot };
-    }
-
-    return {
-      slotId: null,
-      slotKey,
-      title: slotKey,
-      sortOrder: 9999,
-      startTime: null,
-      endTime: null,
-      nutritionValue: null,
-    };
   }
 
   private async createItemForContext(
@@ -425,39 +359,35 @@ export class InputDayService {
       throw new BadRequestException('qty must be greater than 0');
     }
 
-    if (context.daySet) {
-      if (!dto.slotId) {
-        throw new BadRequestException('slotId is required when a DaySet is active');
+    let selectedSlot: Slot | null = null;
+    if (dto.slotId) {
+      const slot = await this.slotRepo.findOne({ where: { id: dto.slotId } });
+      if (!slot) {
+        throw new NotFoundException(`Slot with id ${dto.slotId} not found`);
       }
 
-      const matchingSlot = context.daySet.slots?.find((slot) => slot.id === dto.slotId);
-      if (!matchingSlot) {
-        throw new BadRequestException(
-          `slotId ${dto.slotId} does not belong to the active DaySet`,
+      if (context.daySet) {
+        const belongsToActiveDaySet = (context.daySet.slots ?? []).some(
+          (candidate) => candidate.id === dto.slotId,
         );
+        if (!belongsToActiveDaySet) {
+          throw new BadRequestException(
+            `slotId ${dto.slotId} does not belong to the active DaySet`,
+          );
+        }
       }
 
-      const item = this.inputDayItemRepo.create({
-        inputDay,
-        product,
-        qty: dto.qty,
-        slot: matchingSlot,
-        slotKey: null,
-      });
-      return this.inputDayItemRepo.save(item);
+      selectedSlot = slot;
     }
 
-    const slotKey = dto.slotKey?.trim();
-    if (!slotKey) {
-      throw new BadRequestException('slotKey is required when no DaySet is active');
-    }
+    const slotKey = dto.slotKey?.trim() ?? null;
 
     const item = this.inputDayItemRepo.create({
       inputDay,
       product,
       qty: dto.qty,
-      slot: null,
-      slotKey,
+      slot: selectedSlot,
+      slotKey: slotKey?.length ? slotKey : null,
     });
     return this.inputDayItemRepo.save(item);
   }
@@ -474,6 +404,84 @@ export class InputDayService {
         this.extractNutritionTotals(slot.nutritionValues),
       ),
     };
+  }
+
+  private resolveSlotForInsertedAt(
+    insertedAt: Date | string,
+    slots: SlotDescriptor[],
+    timezone: string,
+  ): SlotDescriptor | null {
+    if (slots.length === 0) {
+      return null;
+    }
+
+    const parsedDate =
+      insertedAt instanceof Date ? insertedAt : DateTime.fromISO(String(insertedAt)).toJSDate();
+    let zonedDateTime = DateTime.fromJSDate(parsedDate, { zone: 'utc' }).setZone(timezone);
+    if (!zonedDateTime.isValid) {
+      zonedDateTime = DateTime.fromJSDate(parsedDate, { zone: 'utc' });
+    }
+
+    const secondsFromMidnight =
+      zonedDateTime.hour * 3600 + zonedDateTime.minute * 60 + zonedDateTime.second;
+
+    return (
+      slots.find((slot) =>
+        this.isInSlotWindow(secondsFromMidnight, slot.startTime, slot.endTime),
+      ) ?? null
+    );
+  }
+
+  private isInSlotWindow(
+    secondsFromMidnight: number,
+    startTime: string | null,
+    endTime: string | null,
+  ): boolean {
+    if (!startTime || !endTime) {
+      return false;
+    }
+
+    const startSeconds = this.parseTimeToSeconds(startTime);
+    const endSeconds = this.parseTimeToSeconds(endTime);
+    if (startSeconds === null || endSeconds === null) {
+      return false;
+    }
+
+    if (startSeconds === endSeconds) {
+      return true;
+    }
+
+    if (startSeconds < endSeconds) {
+      return secondsFromMidnight >= startSeconds && secondsFromMidnight < endSeconds;
+    }
+
+    return secondsFromMidnight >= startSeconds || secondsFromMidnight < endSeconds;
+  }
+
+  private parseTimeToSeconds(value: string): number | null {
+    const parts = value.split(':');
+    if (parts.length < 2) {
+      return null;
+    }
+
+    const hours = Number(parts[0]);
+    const minutes = Number(parts[1]);
+    const seconds = Number((parts[2] ?? '0').split('.')[0]);
+    if (
+      Number.isNaN(hours) ||
+      Number.isNaN(minutes) ||
+      Number.isNaN(seconds) ||
+      hours < 0 ||
+      hours > 23 ||
+      minutes < 0 ||
+      minutes > 59 ||
+      seconds < 0 ||
+      seconds > 59
+    ) {
+      return null;
+    }
+
+    return hours * 3600 + minutes * 60 + seconds;
   }
 
   private computeItemNutritionValue(product: Product, qty: number): NutritionTotals {
@@ -720,35 +728,4 @@ export class InputDayService {
     return this.inputDayRepo.save(created);
   }
 
-  private async assertItemSlotMatchesDayContext(
-    dateLocal: string,
-    item: InputDayItem,
-  ): Promise<void> {
-    const context = await this.getDayContext(dateLocal);
-    if (!context.daySet) {
-      if (item.slot) {
-        throw new BadRequestException(
-          `InputDayItem #${item.id} has slotId but no DaySet is active on ${dateLocal}`,
-        );
-      }
-      return;
-    }
-
-    if (!item.slot) {
-      throw new BadRequestException(
-        `InputDayItem #${item.id} has no slotId while a DaySet is active on ${dateLocal}`,
-      );
-    }
-
-    const allowedSlotIds = new Set((context.daySet.slots ?? []).map((slot) => slot.id));
-    if (allowedSlotIds.size === 0) {
-      return;
-    }
-
-    if (!allowedSlotIds.has(item.slot.id)) {
-      throw new BadRequestException(
-        `InputDayItem #${item.id} slotId ${item.slot.id} does not belong to active DaySet`,
-      );
-    }
-  }
 }
