@@ -20,32 +20,28 @@ import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
 import { NutritionReference } from 'src/nutrition-value/enums/nutrition-reference.enum';
 import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
 
-type MacroTotals = {
-  proteins: number;
-  carbs: number;
-  lipids: number;
-};
+type NutritionTotals = Record<string, number>;
+type NutritionTotalsOrStatus = Record<string, number | string>;
 
 type SlotDescriptor = {
   slotId: number | null;
   slotKey: string;
   title: string;
   sortOrder: number;
-  targets: MacroTotals | null;
+  startTime: string | null;
+  endTime: string | null;
+  nutritionValue: NutritionTotals | null;
 };
 
 type InputDayItemSummary = {
   id: number;
+  slotId: number | null;
+  slotKey: string;
   productId: number;
   productName: string;
   qty: number;
   insertedAt: string;
-  macros: MacroTotals;
-};
-
-type InputDayItemsBySlotEntry = {
-  slot: SlotDescriptor;
-  items: InputDayItemSummary[];
+  nutritionValue: NutritionTotals;
 };
 
 type DayContext = {
@@ -55,10 +51,70 @@ type DayContext = {
   slots: SlotDescriptor[];
 };
 
+const INCOMPLETE_NUTRITION_VALUE = 'donnee incomplete';
+
+const NUTRITION_KEY_TO_RESPONSE_KEY: Record<NutritionKey, string> = {
+  [NutritionKey.ENERGY_KCAL]: 'energyKcal',
+  [NutritionKey.ENERGY_KJ]: 'energyKj',
+  [NutritionKey.FAT]: 'lipids',
+  [NutritionKey.SATURATED_FAT]: 'saturatedFats',
+  [NutritionKey.CARBOHYDRATE]: 'carbs',
+  [NutritionKey.SUGARS]: 'sugars',
+  [NutritionKey.PROTEIN]: 'proteins',
+  [NutritionKey.FIBER]: 'fiber',
+  [NutritionKey.SALT]: 'salt',
+};
+
+const NUTRITION_RESPONSE_KEY_ORDER = [
+  'energyKcal',
+  'energyKj',
+  'proteins',
+  'carbs',
+  'lipids',
+  'saturatedFats',
+  'sugars',
+  'fiber',
+  'salt',
+];
+
+const MASS_NUTRITION_KEYS = new Set<NutritionKey>([
+  NutritionKey.FAT,
+  NutritionKey.SATURATED_FAT,
+  NutritionKey.CARBOHYDRATE,
+  NutritionKey.SUGARS,
+  NutritionKey.PROTEIN,
+  NutritionKey.FIBER,
+  NutritionKey.SALT,
+]);
+
 const DEFAULT_SLOTS: SlotDescriptor[] = [
-  { slotId: null, slotKey: 'morning', title: 'Matin', sortOrder: 0, targets: null },
-  { slotId: null, slotKey: 'noon', title: 'Midi', sortOrder: 1, targets: null },
-  { slotId: null, slotKey: 'evening', title: 'Soir', sortOrder: 2, targets: null },
+  {
+    slotId: null,
+    slotKey: 'morning',
+    title: 'Matin',
+    sortOrder: 0,
+    startTime: null,
+    endTime: null,
+    nutritionValue: null,
+  },
+  {
+    slotId: null,
+    slotKey: 'noon',
+    title: 'Midi',
+    sortOrder: 1,
+    startTime: null,
+    endTime: null,
+    nutritionValue: null,
+  },
+  {
+    slotId: null,
+    slotKey: 'evening',
+    title: 'Soir',
+    sortOrder: 2,
+    startTime: null,
+    endTime: null,
+    nutritionValue: null,
+  },
 ];
 
 @Injectable()
@@ -102,25 +158,23 @@ export class InputDayService {
       });
     });
 
+    const flattenedItems: InputDayItemSummary[] = [];
+
     items.forEach((item) => {
       const slotKey = item.slot?.key ?? item.slotKey ?? 'unknown';
       const descriptor: SlotDescriptor = item.slot
-        ? {
-            slotId: item.slot.id,
-            slotKey: item.slot.key,
-            title: item.slot.title,
-            sortOrder: item.slot.sortOrder,
-            targets: this.extractMacroTotals(item.slot.nutritionValues),
-          }
+        ? this.buildSlotDescriptor(item.slot)
         : this.resolveFallbackSlot(slotKey);
 
       if (!slotMap.has(slotKey)) {
         slotMap.set(slotKey, { descriptor, items: [] });
       }
 
-      const macros = this.computeItemMacros(item.product, item.qty);
-      slotMap.get(slotKey)?.items.push({
+      const nutritionValue = this.computeItemNutritionValue(item.product, item.qty);
+      const summary: InputDayItemSummary = {
         id: item.id,
+        slotId: item.slot?.id ?? null,
+        slotKey,
         productId: item.product.id,
         productName: item.product.name,
         qty: item.qty,
@@ -128,69 +182,41 @@ export class InputDayService {
           item.insertedAt instanceof Date
             ? item.insertedAt.toISOString()
             : String(item.insertedAt),
-        macros,
-      });
+        nutritionValue,
+      };
+
+      slotMap.get(slotKey)?.items.push(summary);
+      flattenedItems.push(summary);
     });
 
-    const itemsBySlot: InputDayItemsBySlotEntry[] = Array.from(slotMap.values())
-      .sort(
-        (a, b) =>
-          a.descriptor.sortOrder - b.descriptor.sortOrder ||
-          a.descriptor.title.localeCompare(b.descriptor.title),
-      )
-      .map((entry) => ({
-        slot: entry.descriptor,
-        items: entry.items,
-      }));
-
-    const resolvedSlots = itemsBySlot.map((entry) => entry.slot);
-
-    const itemsByKey = itemsBySlot.reduce<Record<string, InputDayItemsBySlotEntry>>(
-      (acc, entry) => {
-        acc[entry.slot.slotKey] = entry;
-        return acc;
-      },
-      {},
+    const sortedSlotEntries = Array.from(slotMap.values()).sort(
+      (a, b) =>
+        a.descriptor.sortOrder - b.descriptor.sortOrder ||
+        a.descriptor.title.localeCompare(b.descriptor.title),
     );
 
-    const totalsBySlot = itemsBySlot.map((entry) => {
-      const totals = entry.items.reduce<MacroTotals>(
-        (acc, item) => ({
-          proteins: acc.proteins + item.macros.proteins,
-          carbs: acc.carbs + item.macros.carbs,
-          lipids: acc.lipids + item.macros.lipids,
-        }),
-        { proteins: 0, carbs: 0, lipids: 0 },
+    const daySetTargets = context.daySet
+      ? this.asNullableNutritionTotals(this.extractNutritionTotals(context.daySet.nutritionValues))
+      : null;
+    const dayTargetKeys = daySetTargets ? Object.keys(daySetTargets) : [];
+
+    const totalsBySlot = sortedSlotEntries.map((entry) => {
+      const slotTargets = entry.descriptor.nutritionValue;
+      const slotAggregation = this.aggregateNutrition(
+        entry.items,
+        slotTargets ? Object.keys(slotTargets) : [],
       );
 
       return {
-        slot: entry.slot,
-        ...this.roundMacroTotals(totals),
-        targets: entry.slot.targets,
-        deltaToTargets: entry.slot.targets
-          ? {
-              proteins: this.roundNumber(totals.proteins - entry.slot.targets.proteins),
-              carbs: this.roundNumber(totals.carbs - entry.slot.targets.carbs),
-              lipids: this.roundNumber(totals.lipids - entry.slot.targets.lipids),
-            }
-          : null,
+        slot: entry.descriptor,
+        ...slotAggregation.totals,
+        targets: slotTargets,
+        deltaToTargets: this.computeDeltaToTargets(slotAggregation.totals, slotTargets),
+        incompleteNutritionKeys: slotAggregation.incompleteNutritionKeys,
       };
     });
 
-    const dayTotal = this.roundMacroTotals(
-      totalsBySlot.reduce<MacroTotals>(
-        (acc, slotTotals) => ({
-          proteins: acc.proteins + slotTotals.proteins,
-          carbs: acc.carbs + slotTotals.carbs,
-          lipids: acc.lipids + slotTotals.lipids,
-        }),
-        { proteins: 0, carbs: 0, lipids: 0 },
-      ),
-    );
-
-    const targets = context.daySet
-      ? this.extractMacroTotals(context.daySet.nutritionValues)
-      : null;
+    const dayAggregation = this.aggregateNutrition(flattenedItems, dayTargetKeys);
 
     return {
       dateLocal: normalizedDateLocal,
@@ -209,24 +235,17 @@ export class InputDayService {
         ? {
             id: context.daySet.id,
             title: context.daySet.title,
-            targets,
-            slots: resolvedSlots,
+            nutritionValue: daySetTargets,
+            slots: context.slots,
           }
         : null,
-      slots: resolvedSlots,
-      itemsBySlot,
-      itemsByKey,
+      items: flattenedItems,
       totalsMacros: {
         bySlot: totalsBySlot,
-        dayTotal,
-        targets,
-        deltaToTargets: targets
-          ? {
-              proteins: this.roundNumber(dayTotal.proteins - targets.proteins),
-              carbs: this.roundNumber(dayTotal.carbs - targets.carbs),
-              lipids: this.roundNumber(dayTotal.lipids - targets.lipids),
-            }
-          : null,
+        dayTotal: dayAggregation.totals,
+        targets: daySetTargets,
+        deltaToTargets: this.computeDeltaToTargets(dayAggregation.totals, daySetTargets),
+        incompleteNutritionKeys: dayAggregation.incompleteNutritionKeys,
       },
     };
   }
@@ -299,28 +318,24 @@ export class InputDayService {
         assignment: null,
         daySet: null,
         dayIndex: null,
-        slots: [...DEFAULT_SLOTS],
+        slots: DEFAULT_SLOTS.map((slot) => ({ ...slot })),
       };
     }
 
     const dayIndex = this.computeDayIndex(assignment.startDateLocal, dateLocal);
-    const orderedDaySets = this.getOrderedCycleDaySets(assignment.cycle.daySets, assignment.cycle.daySetOrder);
+    const orderedDaySets = this.getOrderedCycleDaySets(
+      assignment.cycle.daySets,
+      assignment.cycle.daySetOrder,
+    );
     const activeDaySet =
       orderedDaySets.length > 0 ? orderedDaySets[dayIndex % orderedDaySets.length] : null;
     const activeDaySetSlots = activeDaySet?.slots ?? [];
+
     const slots = activeDaySet
-      ? activeDaySetSlots.length > 0
-        ? [...activeDaySetSlots]
-            .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
-            .map<SlotDescriptor>((slot) => ({
-              slotId: slot.id,
-              slotKey: slot.key,
-              title: slot.title,
-              sortOrder: slot.sortOrder,
-              targets: this.extractMacroTotals(slot.nutritionValues),
-            }))
-        : [...DEFAULT_SLOTS]
-      : [...DEFAULT_SLOTS];
+      ? [...activeDaySetSlots]
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+          .map((slot) => this.buildSlotDescriptor(slot))
+      : DEFAULT_SLOTS.map((slot) => ({ ...slot }));
 
     return {
       assignment,
@@ -358,7 +373,7 @@ export class InputDayService {
 
     const allowedSlotIds = new Set((context.daySet.slots ?? []).map((slot) => slot.id));
     if (allowedSlotIds.size === 0) {
-      return items;
+      return [];
     }
 
     return items.filter((item) => item.slot && allowedSlotIds.has(item.slot.id));
@@ -381,7 +396,7 @@ export class InputDayService {
   private resolveFallbackSlot(slotKey: string): SlotDescriptor {
     const defaultSlot = DEFAULT_SLOTS.find((slot) => slot.slotKey === slotKey);
     if (defaultSlot) {
-      return defaultSlot;
+      return { ...defaultSlot };
     }
 
     return {
@@ -389,7 +404,9 @@ export class InputDayService {
       slotKey,
       title: slotKey,
       sortOrder: 9999,
-      targets: null,
+      startTime: null,
+      endTime: null,
+      nutritionValue: null,
     };
   }
 
@@ -445,44 +462,212 @@ export class InputDayService {
     return this.inputDayItemRepo.save(item);
   }
 
-  private computeItemMacros(product: Product, qty: number): MacroTotals {
-    const values = product.nutritionValues ?? [];
-    return this.roundMacroTotals(
-      values.reduce<MacroTotals>(
-        (acc, nv) => {
-          const amount = this.computeScaledAmount(nv, qty);
-
-          if (nv.nutritionKey === NutritionKey.PROTEIN) {
-            acc.proteins += this.toGrams(amount, nv.unit);
-          } else if (nv.nutritionKey === NutritionKey.CARBOHYDRATE) {
-            acc.carbs += this.toGrams(amount, nv.unit);
-          } else if (nv.nutritionKey === NutritionKey.FAT) {
-            acc.lipids += this.toGrams(amount, nv.unit);
-          }
-
-          return acc;
-        },
-        { proteins: 0, carbs: 0, lipids: 0 },
+  private buildSlotDescriptor(slot: Slot): SlotDescriptor {
+    return {
+      slotId: slot.id,
+      slotKey: slot.key,
+      title: slot.title,
+      sortOrder: slot.sortOrder,
+      startTime: slot.startTime ?? null,
+      endTime: slot.endTime ?? null,
+      nutritionValue: this.asNullableNutritionTotals(
+        this.extractNutritionTotals(slot.nutritionValues),
       ),
-    );
+    };
   }
 
-  private extractMacroTotals(values: NutritionValue[] | null | undefined): MacroTotals {
-    return this.roundMacroTotals(
-      (values ?? []).reduce<MacroTotals>(
-        (acc, nv) => {
-          if (nv.nutritionKey === NutritionKey.PROTEIN) {
-            acc.proteins += this.toGrams(nv.amount, nv.unit);
-          } else if (nv.nutritionKey === NutritionKey.CARBOHYDRATE) {
-            acc.carbs += this.toGrams(nv.amount, nv.unit);
-          } else if (nv.nutritionKey === NutritionKey.FAT) {
-            acc.lipids += this.toGrams(nv.amount, nv.unit);
-          }
-          return acc;
-        },
-        { proteins: 0, carbs: 0, lipids: 0 },
-      ),
-    );
+  private computeItemNutritionValue(product: Product, qty: number): NutritionTotals {
+    const values = product.nutritionValues ?? [];
+    const totals: NutritionTotals = {};
+
+    values.forEach((nv) => {
+      const key = this.toNutritionResponseKey(nv.nutritionKey);
+      if (!key) {
+        return;
+      }
+
+      const amount = this.computeScaledAmount(nv, qty);
+      const normalized = this.normalizeNutritionAmount(amount, nv.unit, nv.nutritionKey);
+      if (normalized === null) {
+        return;
+      }
+
+      totals[key] = (totals[key] ?? 0) + normalized;
+    });
+
+    return this.roundNutritionTotals(totals);
+  }
+
+  private extractNutritionTotals(values: NutritionValue[] | null | undefined): NutritionTotals {
+    const totals: NutritionTotals = {};
+
+    (values ?? []).forEach((nv) => {
+      const key = this.toNutritionResponseKey(nv.nutritionKey);
+      if (!key) {
+        return;
+      }
+
+      const normalized = this.normalizeNutritionAmount(nv.amount, nv.unit, nv.nutritionKey);
+      if (normalized === null) {
+        return;
+      }
+
+      totals[key] = (totals[key] ?? 0) + normalized;
+    });
+
+    return this.roundNutritionTotals(totals);
+  }
+
+  private aggregateNutrition(
+    items: InputDayItemSummary[],
+    seedKeys: string[] = [],
+  ): { totals: NutritionTotalsOrStatus; incompleteNutritionKeys: string[] } {
+    const keySet = new Set<string>(seedKeys);
+    items.forEach((item) => {
+      Object.keys(item.nutritionValue).forEach((key) => keySet.add(key));
+    });
+
+    const orderedKeys = this.sortNutritionResponseKeys(keySet);
+    const totals: NutritionTotalsOrStatus = {};
+    const incompleteNutritionKeys: string[] = [];
+
+    if (items.length === 0) {
+      orderedKeys.forEach((key) => {
+        totals[key] = 0;
+      });
+      return { totals, incompleteNutritionKeys };
+    }
+
+    orderedKeys.forEach((key) => {
+      let presentCount = 0;
+      let sum = 0;
+
+      items.forEach((item) => {
+        const value = item.nutritionValue[key];
+        if (typeof value === 'number') {
+          presentCount += 1;
+          sum += value;
+        }
+      });
+
+      if (presentCount === items.length) {
+        totals[key] = this.roundNumber(sum);
+        return;
+      }
+
+      totals[key] = INCOMPLETE_NUTRITION_VALUE;
+      incompleteNutritionKeys.push(key);
+    });
+
+    return {
+      totals,
+      incompleteNutritionKeys,
+    };
+  }
+
+  private computeDeltaToTargets(
+    totals: NutritionTotalsOrStatus,
+    targets: NutritionTotals | null,
+  ): NutritionTotalsOrStatus | null {
+    if (!targets) {
+      return null;
+    }
+
+    const deltas: NutritionTotalsOrStatus = {};
+    const orderedTargetKeys = this.sortNutritionResponseKeys(Object.keys(targets));
+
+    orderedTargetKeys.forEach((key) => {
+      const current = totals[key];
+      if (typeof current !== 'number') {
+        deltas[key] = INCOMPLETE_NUTRITION_VALUE;
+        return;
+      }
+
+      deltas[key] = this.roundNumber(current - targets[key]);
+    });
+
+    return deltas;
+  }
+
+  private toNutritionResponseKey(nutritionKey: NutritionKey | null | undefined): string | null {
+    if (!nutritionKey) {
+      return null;
+    }
+
+    return NUTRITION_KEY_TO_RESPONSE_KEY[nutritionKey] ?? this.toLowerCamelCase(nutritionKey);
+  }
+
+  private toLowerCamelCase(value: string): string {
+    return value
+      .toLowerCase()
+      .replace(/_([a-z0-9])/g, (_, character: string) => character.toUpperCase());
+  }
+
+  private normalizeNutritionAmount(
+    amount: number,
+    unit: NutritionUnit | null | undefined,
+    nutritionKey: NutritionKey | null | undefined,
+  ): number | null {
+    if (!nutritionKey || !unit) {
+      return null;
+    }
+
+    if (MASS_NUTRITION_KEYS.has(nutritionKey)) {
+      if (unit === NutritionUnit.G) {
+        return amount;
+      }
+
+      if (unit === NutritionUnit.MG) {
+        return amount / 1000;
+      }
+
+      return null;
+    }
+
+    if (nutritionKey === NutritionKey.ENERGY_KCAL) {
+      if (unit === NutritionUnit.KCAL) {
+        return amount;
+      }
+
+      if (unit === NutritionUnit.KJ) {
+        return amount / 4.184;
+      }
+
+      return null;
+    }
+
+    if (nutritionKey === NutritionKey.ENERGY_KJ) {
+      if (unit === NutritionUnit.KJ) {
+        return amount;
+      }
+
+      if (unit === NutritionUnit.KCAL) {
+        return amount * 4.184;
+      }
+
+      return null;
+    }
+
+    return null;
+  }
+
+  private sortNutritionResponseKeys(keys: Iterable<string>): string[] {
+    return Array.from(new Set(keys)).sort((a, b) => {
+      const aIndex = NUTRITION_RESPONSE_KEY_ORDER.indexOf(a);
+      const bIndex = NUTRITION_RESPONSE_KEY_ORDER.indexOf(b);
+      const normalizedAIndex = aIndex === -1 ? Number.MAX_SAFE_INTEGER : aIndex;
+      const normalizedBIndex = bIndex === -1 ? Number.MAX_SAFE_INTEGER : bIndex;
+
+      if (normalizedAIndex !== normalizedBIndex) {
+        return normalizedAIndex - normalizedBIndex;
+      }
+
+      return a.localeCompare(b);
+    });
+  }
+
+  private asNullableNutritionTotals(totals: NutritionTotals): NutritionTotals | null {
+    return Object.keys(totals).length === 0 ? null : totals;
   }
 
   private computeScaledAmount(nv: NutritionValue, qty: number): number {
@@ -497,24 +682,11 @@ export class InputDayService {
     return 100;
   }
 
-  private toGrams(amount: number, unit: NutritionUnit): number {
-    if (unit === NutritionUnit.G) {
-      return amount;
-    }
-
-    if (unit === NutritionUnit.MG) {
-      return amount / 1000;
-    }
-
-    return 0;
-  }
-
-  private roundMacroTotals(totals: MacroTotals): MacroTotals {
-    return {
-      proteins: this.roundNumber(totals.proteins),
-      carbs: this.roundNumber(totals.carbs),
-      lipids: this.roundNumber(totals.lipids),
-    };
+  private roundNutritionTotals(totals: NutritionTotals): NutritionTotals {
+    return Object.entries(totals).reduce<NutritionTotals>((acc, [key, value]) => {
+      acc[key] = this.roundNumber(value);
+      return acc;
+    }, {});
   }
 
   private roundNumber(value: number): number {
