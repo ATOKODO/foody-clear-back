@@ -9,6 +9,8 @@ import { Product } from 'src/product/entities/product.entity';
 import { Cycle } from 'src/cycle/entities/cycle.entity';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
 import { Slot } from 'src/slot/entities/slot.entity';
+import { Inventory } from 'src/inventory/entities/inventory.entity';
+import { InventoryProduct } from 'src/inventory/entities/inventory-product.entity';
 
 @Module({
   imports: [
@@ -20,6 +22,8 @@ import { Slot } from 'src/slot/entities/slot.entity';
       Cycle,
       DaySet,
       Slot,
+      Inventory,
+      InventoryProduct,
     ]),
   ],
   controllers: [InputDayController],

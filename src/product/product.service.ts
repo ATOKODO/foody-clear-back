@@ -11,6 +11,7 @@ import { Product } from './entities/product.entity';
 import { QuantityUnit } from './enums/quantity-unit.enum';
 import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
 import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
+import { PortionUnit } from './enums/portion-unit.enum';
 
 const MASS_TO_G_FACTOR: Partial<Record<QuantityUnit, number>> = {
   [QuantityUnit.MG]: 0.001,
@@ -53,6 +54,12 @@ function normalizeQuantity(quantityPerUnit: number, quantityUnit: QuantityUnit):
   throw new BadRequestException(`Unsupported quantity unit: ${quantityUnit}`);
 }
 
+type PortionDefinition = {
+  portionCount: number | null;
+  portionUnit: PortionUnit | null;
+  portionQuantityNormalized: number | null;
+};
+
 @Injectable()
 export class ProductService {
   constructor(
@@ -82,6 +89,9 @@ export class ProductService {
       unitType,
       quantityPerUnit,
       quantityUnit,
+      portionCount,
+      portionUnit,
+      portionQuantityNormalized,
       price,
       url,
       memo,
@@ -89,30 +99,32 @@ export class ProductService {
     } = createProductDto;
 
     const quantityNormalized = normalizeQuantity(quantityPerUnit, quantityUnit);
+    const resolvedPortion = this.resolvePortionDefinition(
+      quantityNormalized,
+      portionCount,
+      portionUnit,
+      portionQuantityNormalized,
+    );
 
     let category: Category | null = null;
-    // Si l'utilisateur a fourni un categoryId, on tente de récupérer la Category
     if (categoryId != null) {
       category = await this.categoryRepo.findOne({
         where: { id: categoryId },
       });
       if (!category) {
-        // On nève l’exception QUE si categoryId était défini ET introuvable
         throw new NotFoundException(`Category with id ${categoryId} not found`);
       }
     }
 
-    const tags =
-      tagIds && tagIds.length
-        ? await this.tagRepo.findBy({ id: In(tagIds) })
-        : [];
+    const tags = tagIds && tagIds.length ? await this.tagRepo.findBy({ id: In(tagIds) }) : [];
     let genericProduct: GenericProduct | null = null;
     if (genericProductId) {
       genericProduct = await this.genericProductRepo.findOne({
         where: { id: genericProductId },
       });
-      if (!genericProduct)
+      if (!genericProduct) {
         throw new NotFoundException('Generic product not found');
+      }
     }
 
     const product = this.productRepo.create({
@@ -123,6 +135,7 @@ export class ProductService {
       quantityPerUnit,
       quantityUnit,
       quantityNormalized,
+      ...resolvedPortion,
       price,
       url,
       memo,
@@ -132,7 +145,6 @@ export class ProductService {
 
     const savedProduct = await this.productRepo.save(product);
 
-    // nutrition values must be saved after the product exists
     if (nutritionValuesCreated?.length) {
       const values = nutritionValuesCreated.map((nv) => {
         this.assertNutritionUnitMatchesKey(nv.nutritionKey, nv.unit);
@@ -165,7 +177,6 @@ export class ProductService {
   }
 
   async update(id: number, updateProductDto: UpdateProductDto) {
-    // 1) Récupération de l'entité cible avec ses relations
     const product = await this.productRepo.findOne({
       where: { id },
       relations: ['tags', 'category', 'nutritionValues'],
@@ -174,7 +185,6 @@ export class ProductService {
       throw new NotFoundException(`Product with id ${id} not found`);
     }
 
-    // 2) Extraction des champs “spéciaux” de l'updateDto
     const {
       tagIdsToAdd,
       tagIdsToRemove,
@@ -184,24 +194,32 @@ export class ProductService {
       ...simpleUpdates
     } = updateProductDto;
 
-    // 3) Mise à jour des champs simples (name, price, barcode…)
     Object.assign(product, simpleUpdates);
 
-    if (
-      product.quantityUnit != null &&
-      (
-        product.quantityNormalized == null ||
-        updateProductDto.quantityPerUnit != null ||
-        updateProductDto.quantityUnit != null
-      )
-    ) {
-      product.quantityNormalized = normalizeQuantity(
-        product.quantityPerUnit,
-        product.quantityUnit,
-      );
+    const quantityWasUpdated =
+      updateProductDto.quantityPerUnit != null || updateProductDto.quantityUnit != null;
+
+    if (product.quantityUnit != null && (product.quantityNormalized == null || quantityWasUpdated)) {
+      product.quantityNormalized = normalizeQuantity(product.quantityPerUnit, product.quantityUnit);
     }
 
-    // 4) Gestion fine de la catégorie
+    const portionWasUpdated =
+      updateProductDto.portionCount != null ||
+      updateProductDto.portionUnit != null ||
+      updateProductDto.portionQuantityNormalized != null;
+    const shouldRecomputeFromCount = quantityWasUpdated && updateProductDto.portionQuantityNormalized == null;
+
+    const resolvedPortion = this.resolvePortionDefinition(
+      product.quantityNormalized,
+      product.portionCount,
+      product.portionUnit,
+      shouldRecomputeFromCount ? null : product.portionQuantityNormalized,
+      {
+        bypassIfUntouched: !portionWasUpdated && !quantityWasUpdated,
+      },
+    );
+    Object.assign(product, resolvedPortion);
+
     if (clearCategory) {
       product.category = null;
     } else if (categoryId != null) {
@@ -214,43 +232,32 @@ export class ProductService {
       product.category = category;
     }
 
-    // 5) Gestion fine des tags
-    // 5.a) Ajout de tags
     if (tagIdsToAdd?.length) {
       const toAdd = await this.tagRepo.findByIds(tagIdsToAdd);
-      // On merge sans doublons
-      // 1) Créez une Map typée
       const merged = new Map<number, Tag>();
-
-      // 2) Ajoutez-y d’abord les tags existants
       product.tags.forEach((tag) => merged.set(tag.id, tag));
-
-      // 3) Puis les nouveaux
       toAdd.forEach((tag) => merged.set(tag.id, tag));
-
-      // 4) Array.from(…) renverra bien Tag[]
       product.tags = Array.from(merged.values());
     }
 
-    // 5.b) Suppression de tags
     if (tagIdsToRemove?.length) {
-      product.tags = product.tags.filter(
-        (tag) => !tagIdsToRemove.includes(tag.id),
-      );
+      product.tags = product.tags.filter((tag) => !tagIdsToRemove.includes(tag.id));
     }
 
     if (nutritionValuesUpdated?.length) {
       const existing = product.nutritionValues ?? [];
-      const byId = new Map(existing.map((nv) => [nv.id, nv])); // id -> NV
+      const byId = new Map(existing.map((nv) => [nv.id, nv]));
       const toPersist: NutritionValue[] = [];
 
       for (const incoming of nutritionValuesUpdated) {
-        const { id, ...rest } = incoming;
+        const { id: nutritionValueId, ...rest } = incoming;
 
-        if (id != null) {
-          const current = byId.get(id);
+        if (nutritionValueId != null) {
+          const current = byId.get(nutritionValueId);
           if (!current) {
-            throw new BadRequestException(`NutritionValue #${id} n'appartient pas au produit`);
+            throw new BadRequestException(
+              `NutritionValue #${nutritionValueId} n'appartient pas au produit`,
+            );
           }
           this.assertNutritionUnitMatchesKey(
             rest.nutritionKey ?? current.nutritionKey,
@@ -273,19 +280,75 @@ export class ProductService {
       product.nutritionValues = existing;
     }
 
-    // 6) Sauvegarde et retour du produit mis à jour
     return this.productRepo.save(product);
   }
 
   async remove(id: number) {
-    // 1) On tente de récupérer l'entité
     const product = await this.productRepo.findOne({ where: { id } });
     if (!product) {
       throw new NotFoundException(`Product with id ${id} not found`);
     }
 
-    // 2) On supprime l'entité
     return this.productRepo.remove(product);
+  }
+
+  private resolvePortionDefinition(
+    quantityNormalized: number,
+    portionCount: number | null | undefined,
+    portionUnit: PortionUnit | null | undefined,
+    portionQuantityNormalized: number | null | undefined,
+    options?: { bypassIfUntouched?: boolean },
+  ): PortionDefinition {
+    if (options?.bypassIfUntouched) {
+      return {
+        portionCount: portionCount ?? null,
+        portionUnit: portionUnit ?? null,
+        portionQuantityNormalized: portionQuantityNormalized ?? null,
+      };
+    }
+
+    const hasPortionCount = portionCount != null;
+    const hasPortionUnit = portionUnit != null;
+    const hasPortionQuantity = portionQuantityNormalized != null;
+
+    if (!hasPortionCount && !hasPortionUnit && !hasPortionQuantity) {
+      return {
+        portionCount: null,
+        portionUnit: null,
+        portionQuantityNormalized: null,
+      };
+    }
+
+    if (!hasPortionUnit) {
+      throw new BadRequestException('portionUnit is required when defining portions');
+    }
+
+    if (!hasPortionCount && !hasPortionQuantity) {
+      throw new BadRequestException(
+        'Define portionCount or portionQuantityNormalized when portionUnit is provided',
+      );
+    }
+
+    if (hasPortionCount && (portionCount as number) <= 0) {
+      throw new BadRequestException('portionCount must be greater than 0');
+    }
+
+    if (hasPortionQuantity && (portionQuantityNormalized as number) <= 0) {
+      throw new BadRequestException('portionQuantityNormalized must be greater than 0');
+    }
+
+    const resolvedPortionQuantity =
+      portionQuantityNormalized ?? quantityNormalized / (portionCount as number);
+
+    if (!Number.isFinite(resolvedPortionQuantity) || resolvedPortionQuantity <= 0) {
+      throw new BadRequestException('Unable to resolve a valid portionQuantityNormalized');
+    }
+
+    return {
+      portionCount: portionCount ?? null,
+      portionUnit: portionUnit ?? null,
+      portionQuantityNormalized: resolvedPortionQuantity,
+    };
   }
 
   private assertNutritionUnitMatchesKey(

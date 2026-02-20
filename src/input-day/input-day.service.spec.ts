@@ -4,7 +4,7 @@ import { InputDayService } from './input-day.service';
 import { InputDayItem } from './entities/input-day-item.entity';
 import { InputDay } from './entities/input-day.entity';
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
-import { Product } from 'src/product/entities/product.entity';
+import { DataSource } from 'typeorm';
 
 describe('InputDayService', () => {
   let service: InputDayService;
@@ -13,6 +13,12 @@ describe('InputDayService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         InputDayService,
+        {
+          provide: DataSource,
+          useValue: {
+            transaction: jest.fn(),
+          },
+        },
         {
           provide: getRepositoryToken(InputDay),
           useValue: {
@@ -48,12 +54,6 @@ describe('InputDayService', () => {
               addOrderBy: jest.fn().mockReturnThis(),
               getOne: jest.fn(),
             })),
-          },
-        },
-        {
-          provide: getRepositoryToken(Product),
-          useValue: {
-            findOne: jest.fn(),
           },
         },
       ],

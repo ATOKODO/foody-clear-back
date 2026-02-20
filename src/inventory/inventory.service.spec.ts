@@ -3,6 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { InventoryService } from './inventory.service';
 import { Inventory } from './entities/inventory.entity';
 import { Product } from 'src/product/entities/product.entity';
+import { InventoryProduct } from './entities/inventory-product.entity';
 
 describe('InventoryService', () => {
   let service: InventoryService;
@@ -25,6 +26,15 @@ describe('InventoryService', () => {
           provide: getRepositoryToken(Product),
           useValue: {
             findBy: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(InventoryProduct),
+          useValue: {
+            findBy: jest.fn(),
+            find: jest.fn(),
+            save: jest.fn(),
+            delete: jest.fn(),
           },
         },
       ],

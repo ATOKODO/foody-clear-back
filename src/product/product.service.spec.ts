@@ -68,6 +68,9 @@ describe('ProductService', () => {
         quantityPerUnit: 500,
         quantityUnit: 'g',
         quantityNormalized: 500,
+        portionCount: null,
+        portionUnit: null,
+        portionQuantityNormalized: null,
         price: 3.99,
         url: 'http://example.com',
         memo: 'test',
@@ -91,7 +94,7 @@ describe('ProductService', () => {
         tags,
         genericProduct: generic,
         nutritionValues: dto.nutritionValuesCreated as NutritionValue[],
-      } as Product;
+      } as unknown as Product;
 
       (categoryRepo.findOne as jest.Mock).mockResolvedValue(category);
       (tagRepo.findBy as jest.Mock).mockResolvedValue(tags);
@@ -131,4 +134,3 @@ describe('ProductService', () => {
     });
   });
 });
-

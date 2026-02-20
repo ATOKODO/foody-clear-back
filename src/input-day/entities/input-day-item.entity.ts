@@ -2,12 +2,15 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Product } from '../../product/entities/product.entity';
 import { Slot } from '../../slot/entities/slot.entity';
 import { InputDay } from './input-day.entity';
+import { Inventory } from '../../inventory/entities/inventory.entity';
+import { ProductQuantityInputUnit } from '../../product/enums/product-quantity-input-unit.enum';
 
 @Entity()
 export class InputDayItem {
@@ -40,6 +43,27 @@ export class InputDayItem {
 
   @Column('float')
   qty: number;
+
+  @Column({
+    type: 'enum',
+    enum: ProductQuantityInputUnit,
+    nullable: true,
+  })
+  qtyUnit: ProductQuantityInputUnit | null;
+
+  @Column('float', { nullable: true })
+  qtyNormalized: number | null;
+
+  @Column({ nullable: true })
+  inventoryId: number | null;
+
+  @ManyToOne(() => Inventory, {
+    nullable: true,
+    eager: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({ name: 'inventoryId' })
+  inventory: Inventory | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   insertedAt: Date;

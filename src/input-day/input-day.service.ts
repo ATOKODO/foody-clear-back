@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { InputDayItem } from './entities/input-day-item.entity';
 import { InputDay } from './entities/input-day.entity';
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
@@ -19,6 +19,11 @@ import { NutritionValue } from 'src/nutrition-value/entities/nutrition-value.ent
 import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
 import { NutritionReference } from 'src/nutrition-value/enums/nutrition-reference.enum';
 import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
+import { QuantityUnit } from 'src/product/enums/quantity-unit.enum';
+import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
+import { PortionUnit } from 'src/product/enums/portion-unit.enum';
+import { Inventory } from 'src/inventory/entities/inventory.entity';
+import { InventoryProduct } from 'src/inventory/entities/inventory-product.entity';
 
 type NutritionTotals = Record<string, number>;
 type NutritionTotalsOrStatus = Record<string, number | string>;
@@ -37,7 +42,10 @@ type InputDayItemSummary = {
   id: number;
   productId: number;
   productName: string;
+  inventoryId: number | null;
   qty: number;
+  qtyUnit: ProductQuantityInputUnit | null;
+  qtyNormalized: number;
   insertedAt: string;
   nutritionValue: NutritionTotals;
 };
@@ -85,9 +93,30 @@ const MASS_NUTRITION_KEYS = new Set<NutritionKey>([
   NutritionKey.SALT,
 ]);
 
+const MASS_TO_G_FACTOR: Partial<Record<QuantityUnit, number>> = {
+  [QuantityUnit.MG]: 0.001,
+  [QuantityUnit.G]: 1,
+  [QuantityUnit.KG]: 1000,
+};
+
+const VOLUME_TO_ML_FACTOR: Partial<Record<QuantityUnit, number>> = {
+  [QuantityUnit.ML]: 1,
+  [QuantityUnit.L]: 1000,
+};
+
+const PORTION_UNITS = new Set<ProductQuantityInputUnit>([
+  ProductQuantityInputUnit.SLICE,
+  ProductQuantityInputUnit.PIECE,
+  ProductQuantityInputUnit.PART,
+  ProductQuantityInputUnit.BOTTLE,
+  ProductQuantityInputUnit.SERVING,
+]);
+
 @Injectable()
 export class InputDayService {
   constructor(
+    private readonly dataSource: DataSource,
+
     @InjectRepository(InputDay)
     private readonly inputDayRepo: Repository<InputDay>,
 
@@ -96,12 +125,6 @@ export class InputDayService {
 
     @InjectRepository(CycleAssignment)
     private readonly assignmentRepo: Repository<CycleAssignment>,
-
-    @InjectRepository(Product)
-    private readonly productRepo: Repository<Product>,
-
-    @InjectRepository(Slot)
-    private readonly slotRepo: Repository<Slot>,
   ) {}
 
   async getInputDay(dateLocal: string, timezone = 'UTC') {
@@ -137,12 +160,16 @@ export class InputDayService {
         item.insertedAt instanceof Date
           ? item.insertedAt.toISOString()
           : String(item.insertedAt);
-      const nutritionValue = this.computeItemNutritionValue(item.product, item.qty);
+      const qtyNormalized = this.resolveStoredQtyNormalized(item);
+      const nutritionValue = this.computeItemNutritionValue(item.product, qtyNormalized);
       const summary: InputDayItemSummary = {
         id: item.id,
         productId: item.product.id,
         productName: item.product.name,
+        inventoryId: item.inventoryId ?? item.inventory?.id ?? null,
         qty: item.qty,
+        qtyUnit: item.qtyUnit ?? null,
+        qtyNormalized,
         insertedAt: insertedAtIso,
         nutritionValue,
       };
@@ -215,7 +242,9 @@ export class InputDayService {
   async createItem(dateLocal: string, dto: CreateInputDayItemDto): Promise<InputDayItem> {
     const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
     const context = await this.getDayContext(normalizedDateLocal);
-    return this.createItemForContext(normalizedDateLocal, context, dto);
+    return this.dataSource.transaction((manager) =>
+      this.createItemForContext(manager, normalizedDateLocal, context, dto),
+    );
   }
 
   async createItems(
@@ -224,14 +253,21 @@ export class InputDayService {
   ): Promise<InputDayItem[]> {
     const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
     const context = await this.getDayContext(normalizedDateLocal);
-    const createdItems: InputDayItem[] = [];
+    return this.dataSource.transaction(async (manager) => {
+      const createdItems: InputDayItem[] = [];
 
-    for (const itemDto of dto.items) {
-      const created = await this.createItemForContext(normalizedDateLocal, context, itemDto);
-      createdItems.push(created);
-    }
+      for (const itemDto of dto.items) {
+        const created = await this.createItemForContext(
+          manager,
+          normalizedDateLocal,
+          context,
+          itemDto,
+        );
+        createdItems.push(created);
+      }
 
-    return createdItems;
+      return createdItems;
+    });
   }
 
   async updateItemQty(
@@ -240,22 +276,71 @@ export class InputDayService {
     dto: UpdateInputDayItemDto,
   ): Promise<InputDayItem> {
     const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
-    const item = await this.findItemOrFail(itemId);
-    this.assertItemDate(item, normalizedDateLocal);
+    return this.dataSource.transaction(async (manager) => {
+      const item = await this.findItemOrFail(itemId, manager, true);
+      this.assertItemDate(item, normalizedDateLocal);
 
-    if (dto.qty <= 0) {
-      throw new BadRequestException('qty must be greater than 0');
-    }
+      if (dto.qty <= 0) {
+        throw new BadRequestException('qty must be greater than 0');
+      }
 
-    item.qty = dto.qty;
-    return this.inputDayItemRepo.save(item);
+      const qtyUnit = dto.qtyUnit ?? item.qtyUnit ?? this.getDefaultInputUnit(item.product);
+      const nextQtyNormalized = this.computeQtyNormalized(item.product, dto.qty, qtyUnit);
+      const currentQtyNormalized = this.resolveStoredQtyNormalized(item);
+      const deltaNormalized = nextQtyNormalized - currentQtyNormalized;
+
+      if (Math.abs(deltaNormalized) > 0) {
+        if (!item.inventoryId) {
+          throw new BadRequestException(
+            `InputDayItem #${item.id} has no linked inventory to adjust stock`,
+          );
+        }
+
+        const stockRow = await this.getLockedInventoryProduct(
+          manager,
+          item.inventoryId,
+          item.product.id,
+        );
+
+        if (deltaNormalized > 0 && stockRow.qtyOnHandNormalized < deltaNormalized) {
+          throw new BadRequestException(
+            `Not enough stock in inventory #${item.inventoryId} for product #${item.product.id}`,
+          );
+        }
+
+        stockRow.qtyOnHandNormalized -= deltaNormalized;
+        stockRow.qtyOnHandInUnits -= this.toProductUnits(item.product, deltaNormalized);
+        await manager.getRepository(InventoryProduct).save(stockRow);
+      }
+
+      item.qty = dto.qty;
+      item.qtyUnit = qtyUnit;
+      item.qtyNormalized = nextQtyNormalized;
+
+      return manager.getRepository(InputDayItem).save(item);
+    });
   }
 
   async removeItem(dateLocal: string, itemId: number): Promise<void> {
     const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
-    const item = await this.findItemOrFail(itemId);
-    this.assertItemDate(item, normalizedDateLocal);
-    await this.inputDayItemRepo.remove(item);
+    await this.dataSource.transaction(async (manager) => {
+      const item = await this.findItemOrFail(itemId, manager, true);
+      this.assertItemDate(item, normalizedDateLocal);
+
+      if (item.inventoryId) {
+        const stockRow = await this.getLockedInventoryProduct(
+          manager,
+          item.inventoryId,
+          item.product.id,
+        );
+        const qtyNormalized = this.resolveStoredQtyNormalized(item);
+        stockRow.qtyOnHandNormalized += qtyNormalized;
+        stockRow.qtyOnHandInUnits += this.toProductUnits(item.product, qtyNormalized);
+        await manager.getRepository(InventoryProduct).save(stockRow);
+      }
+
+      await manager.getRepository(InputDayItem).remove(item);
+    });
   }
 
   private async getDayContext(dateLocal: string): Promise<DayContext> {
@@ -345,23 +430,40 @@ export class InputDayService {
   }
 
   private async createItemForContext(
+    manager: EntityManager,
     dateLocal: string,
     context: DayContext,
     dto: CreateInputDayItemDto,
   ): Promise<InputDayItem> {
-    const inputDay = await this.getOrCreateInputDay(dateLocal);
-    const product = await this.productRepo.findOne({ where: { id: dto.productId } });
+    const inputDay = await this.getOrCreateInputDay(dateLocal, manager);
+    const product = await manager.getRepository(Product).findOne({ where: { id: dto.productId } });
     if (!product) {
       throw new NotFoundException(`Product with id ${dto.productId} not found`);
+    }
+
+    const inventory = await manager.getRepository(Inventory).findOne({
+      where: { id: dto.inventoryId },
+    });
+    if (!inventory) {
+      throw new NotFoundException(`Inventory with id ${dto.inventoryId} not found`);
     }
 
     if (dto.qty <= 0) {
       throw new BadRequestException('qty must be greater than 0');
     }
 
+    const qtyUnit = dto.qtyUnit ?? this.getDefaultInputUnit(product);
+    const qtyNormalized = this.computeQtyNormalized(product, dto.qty, qtyUnit);
+    const stockRow = await this.getLockedInventoryProduct(manager, inventory.id, product.id);
+    if (stockRow.qtyOnHandNormalized < qtyNormalized) {
+      throw new BadRequestException(
+        `Not enough stock in inventory #${inventory.id} for product #${product.id}`,
+      );
+    }
+
     let selectedSlot: Slot | null = null;
     if (dto.slotId) {
-      const slot = await this.slotRepo.findOne({ where: { id: dto.slotId } });
+      const slot = await manager.getRepository(Slot).findOne({ where: { id: dto.slotId } });
       if (!slot) {
         throw new NotFoundException(`Slot with id ${dto.slotId} not found`);
       }
@@ -382,14 +484,22 @@ export class InputDayService {
 
     const slotKey = dto.slotKey?.trim() ?? null;
 
-    const item = this.inputDayItemRepo.create({
+    stockRow.qtyOnHandNormalized -= qtyNormalized;
+    stockRow.qtyOnHandInUnits -= this.toProductUnits(product, qtyNormalized);
+    await manager.getRepository(InventoryProduct).save(stockRow);
+
+    const item = manager.getRepository(InputDayItem).create({
       inputDay,
       product,
+      inventory,
+      inventoryId: inventory.id,
       qty: dto.qty,
+      qtyUnit,
+      qtyNormalized,
       slot: selectedSlot,
       slotKey: slotKey?.length ? slotKey : null,
     });
-    return this.inputDayItemRepo.save(item);
+    return manager.getRepository(InputDayItem).save(item);
   }
 
   private buildSlotDescriptor(slot: Slot): SlotDescriptor {
@@ -482,6 +592,131 @@ export class InputDayService {
     }
 
     return hours * 3600 + minutes * 60 + seconds;
+  }
+
+  private getDefaultInputUnit(product: Product): ProductQuantityInputUnit {
+    const quantityUnit = product.quantityUnit;
+    if (quantityUnit === QuantityUnit.MG || quantityUnit === QuantityUnit.G || quantityUnit === QuantityUnit.KG) {
+      return ProductQuantityInputUnit.G;
+    }
+
+    if (quantityUnit === QuantityUnit.ML || quantityUnit === QuantityUnit.L) {
+      return ProductQuantityInputUnit.ML;
+    }
+
+    return ProductQuantityInputUnit.UNIT;
+  }
+
+  private computeQtyNormalized(
+    product: Product,
+    qty: number,
+    qtyUnit: ProductQuantityInputUnit,
+  ): number {
+    if (qty <= 0) {
+      throw new BadRequestException('qty must be greater than 0');
+    }
+
+    if (qtyUnit === ProductQuantityInputUnit.MG) {
+      return qty * MASS_TO_G_FACTOR[QuantityUnit.MG]!;
+    }
+
+    if (qtyUnit === ProductQuantityInputUnit.G) {
+      return qty * MASS_TO_G_FACTOR[QuantityUnit.G]!;
+    }
+
+    if (qtyUnit === ProductQuantityInputUnit.KG) {
+      return qty * MASS_TO_G_FACTOR[QuantityUnit.KG]!;
+    }
+
+    if (qtyUnit === ProductQuantityInputUnit.ML) {
+      return qty * VOLUME_TO_ML_FACTOR[QuantityUnit.ML]!;
+    }
+
+    if (qtyUnit === ProductQuantityInputUnit.L) {
+      return qty * VOLUME_TO_ML_FACTOR[QuantityUnit.L]!;
+    }
+
+    if (
+      qtyUnit === ProductQuantityInputUnit.UNIT ||
+      qtyUnit === ProductQuantityInputUnit.PACK
+    ) {
+      if (product.quantityNormalized == null || product.quantityNormalized <= 0) {
+        throw new BadRequestException(
+          `Product #${product.id} has no valid quantityNormalized for unit conversion`,
+        );
+      }
+      return qty * product.quantityNormalized;
+    }
+
+    if (PORTION_UNITS.has(qtyUnit)) {
+      const productPortionUnit = product.portionUnit as PortionUnit | null | undefined;
+      if (!productPortionUnit || productPortionUnit !== (qtyUnit as unknown as PortionUnit)) {
+        throw new BadRequestException(
+          `Product #${product.id} does not support portion unit ${qtyUnit}`,
+        );
+      }
+
+      const normalizedPerPortion =
+        product.portionQuantityNormalized ??
+        (product.portionCount && product.quantityNormalized
+          ? product.quantityNormalized / product.portionCount
+          : null);
+
+      if (!normalizedPerPortion || normalizedPerPortion <= 0) {
+        throw new BadRequestException(
+          `Product #${product.id} has no valid portionQuantityNormalized`,
+        );
+      }
+
+      return qty * normalizedPerPortion;
+    }
+
+    throw new BadRequestException(`Unsupported qtyUnit: ${qtyUnit}`);
+  }
+
+  private toProductUnits(product: Product, qtyNormalized: number): number {
+    if (!qtyNormalized) {
+      return 0;
+    }
+
+    if (product.quantityNormalized == null || product.quantityNormalized <= 0) {
+      throw new BadRequestException(
+        `Product #${product.id} has no valid quantityNormalized for stock conversion`,
+      );
+    }
+
+    return qtyNormalized / product.quantityNormalized;
+  }
+
+  private resolveStoredQtyNormalized(item: InputDayItem): number {
+    if (item.qtyNormalized != null) {
+      return item.qtyNormalized;
+    }
+
+    const fallbackUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product);
+    return this.computeQtyNormalized(item.product, item.qty, fallbackUnit);
+  }
+
+  private async getLockedInventoryProduct(
+    manager: EntityManager,
+    inventoryId: number,
+    productId: number,
+  ): Promise<InventoryProduct> {
+    const stockRow = await manager
+      .getRepository(InventoryProduct)
+      .createQueryBuilder('inventoryProduct')
+      .setLock('pessimistic_write')
+      .where('inventoryProduct.inventoryId = :inventoryId', { inventoryId })
+      .andWhere('inventoryProduct.productId = :productId', { productId })
+      .getOne();
+
+    if (!stockRow) {
+      throw new BadRequestException(
+        `Product #${productId} is not stocked in inventory #${inventoryId}`,
+      );
+    }
+
+    return stockRow;
   }
 
   private computeItemNutritionValue(product: Product, qty: number): NutritionTotals {
@@ -701,11 +936,27 @@ export class InputDayService {
     return Math.round(value * 100) / 100;
   }
 
-  private async findItemOrFail(itemId: number): Promise<InputDayItem> {
-    const item = await this.inputDayItemRepo.findOne({
-      where: { id: itemId },
-      relations: ['inputDay', 'slot', 'product', 'product.nutritionValues'],
-    });
+  private async findItemOrFail(
+    itemId: number,
+    manager?: EntityManager,
+    withLock = false,
+  ): Promise<InputDayItem> {
+    const repo = manager ? manager.getRepository(InputDayItem) : this.inputDayItemRepo;
+
+    const query = repo
+      .createQueryBuilder('item')
+      .leftJoinAndSelect('item.inputDay', 'inputDay')
+      .leftJoinAndSelect('item.slot', 'slot')
+      .leftJoinAndSelect('item.product', 'product')
+      .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
+      .leftJoinAndSelect('item.inventory', 'inventory')
+      .where('item.id = :itemId', { itemId });
+
+    if (withLock) {
+      query.setLock('pessimistic_write');
+    }
+
+    const item = await query.getOne();
     if (!item) {
       throw new NotFoundException(`InputDayItem with id ${itemId} not found`);
     }
@@ -718,14 +969,15 @@ export class InputDayService {
     }
   }
 
-  private async getOrCreateInputDay(dateLocal: string): Promise<InputDay> {
-    const existing = await this.inputDayRepo.findOne({ where: { dateLocal } });
+  private async getOrCreateInputDay(dateLocal: string, manager?: EntityManager): Promise<InputDay> {
+    const repo = manager ? manager.getRepository(InputDay) : this.inputDayRepo;
+    const existing = await repo.findOne({ where: { dateLocal } });
     if (existing) {
       return existing;
     }
 
-    const created = this.inputDayRepo.create({ dateLocal });
-    return this.inputDayRepo.save(created);
+    const created = repo.create({ dateLocal });
+    return repo.save(created);
   }
 
 }

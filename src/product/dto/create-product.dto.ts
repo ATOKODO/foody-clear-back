@@ -1,7 +1,19 @@
-import { Type } from "class-transformer";
-import { IsString, IsOptional, IsInt, IsArray, IsNumber, IsUrl, ValidateNested, IsEnum } from "class-validator";
+import { Type } from 'class-transformer';
+import {
+  IsString,
+  IsOptional,
+  IsInt,
+  IsArray,
+  IsNumber,
+  IsUrl,
+  ValidateNested,
+  IsEnum,
+  Min,
+} from 'class-validator';
 import { CreateProductNutritionValueDto } from './create-product-nutrition-value.dto';
-import { QuantityUnit } from "../enums/quantity-unit.enum";
+import { QuantityUnit } from '../enums/quantity-unit.enum';
+import { ProductUnitType } from '../enums/product-unit-type.enum';
+import { PortionUnit } from '../enums/portion-unit.enum';
 export class CreateProductDto {
   @IsString()
   name: string;
@@ -23,14 +35,29 @@ export class CreateProductDto {
   @IsInt()
   genericProductId?: number;
 
-  @IsString()
-  unitType: string;
+  @IsEnum(ProductUnitType)
+  unitType: ProductUnitType;
 
   @IsNumber()
+  @Min(0.000001)
   quantityPerUnit: number;
 
   @IsEnum(QuantityUnit)
   quantityUnit: QuantityUnit;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  portionCount?: number;
+
+  @IsOptional()
+  @IsEnum(PortionUnit)
+  portionUnit?: PortionUnit;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0.000001)
+  portionQuantityNormalized?: number;
 
   @IsOptional()
   @IsNumber()

@@ -6,7 +6,10 @@ import {
   IsOptional,
   IsString,
   Min,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { InventoryProductQtyDto } from './inventory-product-qty.dto';
 
 export class CreateInventoryDto {
   @IsString()
@@ -19,4 +22,11 @@ export class CreateInventoryDto {
   @IsInt({ each: true })
   @Min(1, { each: true })
   productIds?: number[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty()
+  @ValidateNested({ each: true })
+  @Type(() => InventoryProductQtyDto)
+  products?: InventoryProductQtyDto[];
 }

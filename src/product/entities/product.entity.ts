@@ -13,8 +13,10 @@ import { Category } from '../../category/entities/category.entity';
 import { Tag } from '../../tag/entities/tag.entity';
 import { GenericProduct } from '../../generic-product/entities/generic-product.entity';
 import { NutritionValue } from '../../nutrition-value/entities/nutrition-value.entity';
-import { Inventory } from '../../inventory/entities/inventory.entity';
 import { QuantityUnit } from '../enums/quantity-unit.enum';
+import { ProductUnitType } from '../enums/product-unit-type.enum';
+import { PortionUnit } from '../enums/portion-unit.enum';
+import { InventoryProduct } from '../../inventory/entities/inventory-product.entity';
 
 @Entity()
 export class Product {
@@ -37,8 +39,8 @@ export class Product {
   @ManyToOne(() => GenericProduct, (generic) => generic.products, { nullable: true, eager: true })
   genericProduct: GenericProduct | null;
 
-  @Column()
-  unitType: string; // ex: "Paquet", "Bouteille"
+  @Column({ type: 'enum', enum: ProductUnitType })
+  unitType: ProductUnitType;
 
   @Column('float')
   quantityPerUnit: number;
@@ -48,6 +50,15 @@ export class Product {
 
   @Column('float', { nullable: true })
   quantityNormalized: number;
+
+  @Column('int', { nullable: true })
+  portionCount: number | null;
+
+  @Column({ type: 'enum', enum: PortionUnit, nullable: true })
+  portionUnit: PortionUnit | null;
+
+  @Column('float', { nullable: true })
+  portionQuantityNormalized: number | null;
 
   @Column('float', { nullable: true })
   price: number;
@@ -61,6 +72,6 @@ export class Product {
   @OneToMany(() => NutritionValue, (nv) => nv.product, { cascade: true, eager: true })
   nutritionValues: NutritionValue[];
 
-  @ManyToMany(() => Inventory, (inventory) => inventory.products)
-  inventories?: Inventory[];
+  @OneToMany(() => InventoryProduct, (inventoryProduct) => inventoryProduct.product)
+  inventoryProducts?: InventoryProduct[];
 }

@@ -1,5 +1,5 @@
-import { Column, Entity, JoinTable, ManyToMany, PrimaryGeneratedColumn } from 'typeorm';
-import { Product } from '../../product/entities/product.entity';
+import { Column, Entity, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
+import { InventoryProduct } from './inventory-product.entity';
 
 @Entity()
 export class Inventory {
@@ -9,7 +9,6 @@ export class Inventory {
   @Column()
   name: string;
 
-  @ManyToMany(() => Product, (product) => product.inventories)
-  @JoinTable()
-  products: Product[];
+  @OneToMany(() => InventoryProduct, (inventoryProduct) => inventoryProduct.inventory)
+  inventoryProducts: InventoryProduct[];
 }

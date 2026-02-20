@@ -8,15 +8,37 @@ import {
   ArrayNotEmpty,
   ValidateNested,
   IsEnum,
+  IsInt,
+  Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { UpdateProductNutritionValueDto } from './update-product-nutrition-value.dto';
 import { QuantityUnit } from '../enums/quantity-unit.enum';
+import { ProductUnitType } from '../enums/product-unit-type.enum';
+import { PortionUnit } from '../enums/portion-unit.enum';
 
 export class UpdateProductDto extends PartialType(CreateProductDto) {
   @IsOptional()
   @IsEnum(QuantityUnit)
   readonly quantityUnit?: QuantityUnit;
+
+  @IsOptional()
+  @IsEnum(ProductUnitType)
+  readonly unitType?: ProductUnitType;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  readonly portionCount?: number;
+
+  @IsOptional()
+  @IsEnum(PortionUnit)
+  readonly portionUnit?: PortionUnit;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0.000001)
+  readonly portionQuantityNormalized?: number;
 
   @IsOptional()
   @IsNumber()
