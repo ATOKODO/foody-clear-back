@@ -15,6 +15,7 @@ import { Type } from 'class-transformer';
 import { UpdateProductNutritionValueDto } from './update-product-nutrition-value.dto';
 import { QuantityUnit } from '../enums/quantity-unit.enum';
 import { ProductUnitType } from '../enums/product-unit-type.enum';
+import { ProductPriceUnit } from '../enums/product-price-unit.enum';
 import { PortionUnit } from '../enums/portion-unit.enum';
 
 export class UpdateProductDto extends PartialType(CreateProductDto) {
@@ -25,6 +26,10 @@ export class UpdateProductDto extends PartialType(CreateProductDto) {
   @IsOptional()
   @IsEnum(ProductUnitType)
   readonly unitType?: ProductUnitType;
+
+  @IsOptional()
+  @IsEnum(ProductPriceUnit)
+  readonly priceUnit?: ProductPriceUnit;
 
   @IsOptional()
   @IsInt()
@@ -64,3 +69,4 @@ export class UpdateProductDto extends PartialType(CreateProductDto) {
   @Type(() => UpdateProductNutritionValueDto)
   nutritionValuesUpdated?: UpdateProductNutritionValueDto[];
 }
+

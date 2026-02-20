@@ -13,6 +13,7 @@ import {
 import { CreateProductNutritionValueDto } from './create-product-nutrition-value.dto';
 import { QuantityUnit } from '../enums/quantity-unit.enum';
 import { ProductUnitType } from '../enums/product-unit-type.enum';
+import { ProductPriceUnit } from '../enums/product-price-unit.enum';
 import { PortionUnit } from '../enums/portion-unit.enum';
 export class CreateProductDto {
   @IsString()
@@ -64,6 +65,10 @@ export class CreateProductDto {
   price?: number;
 
   @IsOptional()
+  @IsEnum(ProductPriceUnit)
+  priceUnit?: ProductPriceUnit;
+
+  @IsOptional()
   @IsUrl()
   url?: string;
 
@@ -77,3 +82,4 @@ export class CreateProductDto {
   @Type(() => CreateProductNutritionValueDto)
   nutritionValuesCreated?: CreateProductNutritionValueDto[];
 }
+

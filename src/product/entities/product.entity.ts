@@ -15,6 +15,7 @@ import { GenericProduct } from '../../generic-product/entities/generic-product.e
 import { NutritionValue } from '../../nutrition-value/entities/nutrition-value.entity';
 import { QuantityUnit } from '../enums/quantity-unit.enum';
 import { ProductUnitType } from '../enums/product-unit-type.enum';
+import { ProductPriceUnit } from '../enums/product-price-unit.enum';
 import { PortionUnit } from '../enums/portion-unit.enum';
 import { InventoryProduct } from '../../inventory/entities/inventory-product.entity';
 
@@ -63,6 +64,9 @@ export class Product {
   @Column('float', { nullable: true })
   price: number;
 
+  @Column({ type: 'enum', enum: ProductPriceUnit, nullable: true })
+  priceUnit: ProductPriceUnit | null;
+
   @Column({ nullable: true })
   url: string;
 
@@ -75,3 +79,4 @@ export class Product {
   @OneToMany(() => InventoryProduct, (inventoryProduct) => inventoryProduct.product)
   inventoryProducts?: InventoryProduct[];
 }
+

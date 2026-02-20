@@ -93,6 +93,7 @@ export class ProductService {
       portionUnit,
       portionQuantityNormalized,
       price,
+      priceUnit,
       url,
       memo,
       nutritionValuesCreated,
@@ -137,6 +138,7 @@ export class ProductService {
       quantityNormalized,
       ...resolvedPortion,
       price,
+      priceUnit,
       url,
       memo,
       ...(category ? { category } : {}),
@@ -367,3 +369,4 @@ export class ProductService {
     }
   }
 }
+
