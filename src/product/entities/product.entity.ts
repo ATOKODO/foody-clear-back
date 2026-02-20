@@ -39,8 +39,8 @@ export class Product {
   @ManyToOne(() => GenericProduct, (generic) => generic.products, { nullable: true, eager: true })
   genericProduct: GenericProduct | null;
 
-  @Column({ type: 'enum', enum: ProductUnitType })
-  unitType: ProductUnitType;
+  @Column({ type: 'enum', enum: ProductUnitType, nullable: true })
+  unitType: ProductUnitType | null;
 
   @Column('float')
   quantityPerUnit: number;
