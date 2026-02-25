@@ -111,6 +111,7 @@ const PORTION_UNITS = new Set<ProductQuantityInputUnit>([
   ProductQuantityInputUnit.BOTTLE,
   ProductQuantityInputUnit.SERVING,
 ]);
+const DAYS_IN_WEEK = 7;
 
 @Injectable()
 export class InputDayService {
@@ -129,113 +130,30 @@ export class InputDayService {
 
   async getInputDay(dateLocal: string, timezone = 'UTC') {
     const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
-    const context = await this.getDayContext(normalizedDateLocal);
+    return this.buildInputDayResponse(normalizedDateLocal, timezone);
+  }
 
-    const allItems = await this.inputDayItemRepo
-      .createQueryBuilder('item')
-      .leftJoinAndSelect('item.inputDay', 'inputDay')
-      .leftJoinAndSelect('item.product', 'product')
-      .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
-      .where('inputDay.dateLocal = :dateLocal', { dateLocal: normalizedDateLocal })
-      .orderBy('item.id', 'ASC')
-      .getMany();
-
-    const items = this.filterItemsByContext(allItems);
-    const orderedSlots = [...context.slots].sort(
-      (a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title),
+  async getInputWeek(startDateLocal: string, timezone = 'UTC') {
+    const normalizedStartDateLocal = this.validateDateLocal(
+      startDateLocal,
+      'startDateLocal',
     );
-    const slotMap = new Map<string, { descriptor: SlotDescriptor; items: InputDayItemSummary[] }>();
+    const start = DateTime.fromISO(normalizedStartDateLocal).startOf('day');
 
-    orderedSlots.forEach((slot) => {
-      slotMap.set(slot.slotKey, {
-        descriptor: slot,
-        items: [],
-      });
-    });
-
-    const flattenedItems: InputDayItemSummary[] = [];
-
-    items.forEach((item) => {
-      const insertedAtIso =
-        item.insertedAt instanceof Date
-          ? item.insertedAt.toISOString()
-          : String(item.insertedAt);
-      const qtyNormalized = this.resolveStoredQtyNormalized(item);
-      const nutritionValue = this.computeItemNutritionValue(item.product, qtyNormalized);
-      const summary: InputDayItemSummary = {
-        id: item.id,
-        productId: item.product.id,
-        productName: item.product.name,
-        inventoryId: item.inventoryId ?? item.inventory?.id ?? null,
-        qty: item.qty,
-        qtyUnit: item.qtyUnit ?? null,
-        qtyNormalized,
-        insertedAt: insertedAtIso,
-        nutritionValue,
-      };
-
-      flattenedItems.push(summary);
-
-      const matchingSlot = this.resolveSlotForInsertedAt(item.insertedAt, orderedSlots, timezone);
-      if (matchingSlot) {
-        slotMap.get(matchingSlot.slotKey)?.items.push(summary);
-      }
-    });
-
-    const sortedSlotEntries = Array.from(slotMap.values());
-
-    const daySetTargets = context.daySet
-      ? this.asNullableNutritionTotals(this.extractNutritionTotals(context.daySet.nutritionValues))
-      : null;
-    const dayTargetKeys = daySetTargets ? Object.keys(daySetTargets) : [];
-
-    const totalsBySlot = sortedSlotEntries.map((entry) => {
-      const slotTargets = entry.descriptor.nutritionValue;
-      const slotAggregation = this.aggregateNutrition(
-        entry.items,
-        slotTargets ? Object.keys(slotTargets) : [],
-      );
-
-      return {
-        slot: entry.descriptor,
-        ...slotAggregation.totals,
-        targets: slotTargets,
-        deltaToTargets: this.computeDeltaToTargets(slotAggregation.totals, slotTargets),
-        incompleteNutritionKeys: slotAggregation.incompleteNutritionKeys,
-      };
-    });
-
-    const dayAggregation = this.aggregateNutrition(flattenedItems, dayTargetKeys);
+    const days = await Promise.all(
+      Array.from({ length: DAYS_IN_WEEK }, (_, offset) =>
+        this.buildInputDayResponse(
+          start.plus({ days: offset }).toFormat('yyyy-LL-dd'),
+          timezone,
+        ),
+      ),
+    );
 
     return {
-      dateLocal: normalizedDateLocal,
+      startDateLocal: normalizedStartDateLocal,
+      endDateLocal: start.plus({ days: DAYS_IN_WEEK - 1 }).toFormat('yyyy-LL-dd'),
       timezone,
-      assignment: context.assignment
-        ? {
-            id: context.assignment.id,
-            cycleId: context.assignment.cycle.id,
-            cycleTitle: context.assignment.cycle.title,
-            startDateLocal: context.assignment.startDateLocal,
-            endDateLocal: context.assignment.endDateLocal,
-            dayIndex: context.dayIndex,
-          }
-        : null,
-      daySet: context.daySet
-        ? {
-            id: context.daySet.id,
-            title: context.daySet.title,
-            nutritionValue: daySetTargets,
-            slots: context.slots,
-          }
-        : null,
-      items: flattenedItems,
-      totalsMacros: {
-        bySlot: totalsBySlot,
-        dayTotal: dayAggregation.totals,
-        targets: daySetTargets,
-        deltaToTargets: this.computeDeltaToTargets(dayAggregation.totals, daySetTargets),
-        incompleteNutritionKeys: dayAggregation.incompleteNutritionKeys,
-      },
+      days,
     };
   }
 
@@ -341,6 +259,117 @@ export class InputDayService {
 
       await manager.getRepository(InputDayItem).remove(item);
     });
+  }
+
+  private async buildInputDayResponse(dateLocal: string, timezone: string) {
+    const context = await this.getDayContext(dateLocal);
+
+    const allItems = await this.inputDayItemRepo
+      .createQueryBuilder('item')
+      .leftJoinAndSelect('item.inputDay', 'inputDay')
+      .leftJoinAndSelect('item.product', 'product')
+      .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
+      .where('inputDay.dateLocal = :dateLocal', { dateLocal })
+      .orderBy('item.id', 'ASC')
+      .getMany();
+
+    const items = this.filterItemsByContext(allItems);
+    const orderedSlots = [...context.slots].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title),
+    );
+    const slotMap = new Map<string, { descriptor: SlotDescriptor; items: InputDayItemSummary[] }>();
+
+    orderedSlots.forEach((slot) => {
+      slotMap.set(slot.slotKey, {
+        descriptor: slot,
+        items: [],
+      });
+    });
+
+    const flattenedItems: InputDayItemSummary[] = [];
+
+    items.forEach((item) => {
+      const insertedAtIso =
+        item.insertedAt instanceof Date
+          ? item.insertedAt.toISOString()
+          : String(item.insertedAt);
+      const qtyNormalized = this.resolveStoredQtyNormalized(item);
+      const nutritionValue = this.computeItemNutritionValue(item.product, qtyNormalized);
+      const summary: InputDayItemSummary = {
+        id: item.id,
+        productId: item.product.id,
+        productName: item.product.name,
+        inventoryId: item.inventoryId ?? item.inventory?.id ?? null,
+        qty: item.qty,
+        qtyUnit: item.qtyUnit ?? null,
+        qtyNormalized,
+        insertedAt: insertedAtIso,
+        nutritionValue,
+      };
+
+      flattenedItems.push(summary);
+
+      const matchingSlot = this.resolveSlotForInsertedAt(item.insertedAt, orderedSlots, timezone);
+      if (matchingSlot) {
+        slotMap.get(matchingSlot.slotKey)?.items.push(summary);
+      }
+    });
+
+    const sortedSlotEntries = Array.from(slotMap.values());
+
+    const daySetTargets = context.daySet
+      ? this.asNullableNutritionTotals(this.extractNutritionTotals(context.daySet.nutritionValues))
+      : null;
+    const dayTargetKeys = daySetTargets ? Object.keys(daySetTargets) : [];
+
+    const totalsBySlot = sortedSlotEntries.map((entry) => {
+      const slotTargets = entry.descriptor.nutritionValue;
+      const slotAggregation = this.aggregateNutrition(
+        entry.items,
+        slotTargets ? Object.keys(slotTargets) : [],
+      );
+
+      return {
+        slot: entry.descriptor,
+        ...slotAggregation.totals,
+        targets: slotTargets,
+        deltaToTargets: this.computeDeltaToTargets(slotAggregation.totals, slotTargets),
+        incompleteNutritionKeys: slotAggregation.incompleteNutritionKeys,
+      };
+    });
+
+    const dayAggregation = this.aggregateNutrition(flattenedItems, dayTargetKeys);
+
+    return {
+      dateLocal,
+      timezone,
+      assignment: context.assignment
+        ? {
+            id: context.assignment.id,
+            cycleId: context.assignment.cycle.id,
+            cycleTitle: context.assignment.cycle.title,
+            startDateLocal: context.assignment.startDateLocal,
+            endDateLocal: context.assignment.endDateLocal,
+            dayIndex: context.dayIndex,
+          }
+        : null,
+      daySet: context.daySet
+        ? {
+            id: context.daySet.id,
+            title: context.daySet.title,
+            nutritionValue: daySetTargets,
+            slots: context.slots,
+          }
+        : null,
+      items: flattenedItems,
+      totalsMacros: {
+        bySlot: totalsBySlot,
+        dayTotal: dayAggregation.totals,
+        targets: daySetTargets,
+        deltaToTargets: this.computeDeltaToTargets(dayAggregation.totals, daySetTargets),
+        incompleteNutritionKeys: dayAggregation.incompleteNutritionKeys,
+      },
+    };
   }
 
   private async getDayContext(dateLocal: string): Promise<DayContext> {

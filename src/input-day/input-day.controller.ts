@@ -17,6 +17,14 @@ import { UpdateInputDayItemDto } from './dto/update-input-day-item.dto';
 export class InputDayController {
   constructor(private readonly inputDayService: InputDayService) {}
 
+  @Get('week/:startDateLocal')
+  getInputWeek(
+    @Param('startDateLocal') startDateLocal: string,
+    @Query('timezone') timezone?: string,
+  ) {
+    return this.inputDayService.getInputWeek(startDateLocal, timezone ?? 'UTC');
+  }
+
   @Get(':dateLocal')
   getInputDay(@Param('dateLocal') dateLocal: string, @Query('timezone') timezone?: string) {
     return this.inputDayService.getInputDay(dateLocal, timezone ?? 'UTC');

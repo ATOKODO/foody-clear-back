@@ -12,6 +12,7 @@ describe('InputDayController', () => {
         {
           provide: InputDayService,
           useValue: {
+            getInputWeek: jest.fn(),
             getInputDay: jest.fn(),
             createItem: jest.fn(),
             createItems: jest.fn(),
