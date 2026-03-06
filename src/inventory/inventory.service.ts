@@ -40,13 +40,12 @@ export class InventoryService {
     return this.findOne(savedInventory.id);
   }
 
-  findAll(): Promise<Inventory[]> {
-    return this.inventoryRepo.find({
-      select: {
-        id: true,
-        name: true,
-      },
-    });
+  async findAll(): Promise<Inventory[]> {
+    return this.inventoryRepo
+      .createQueryBuilder('inventory')
+      .select(['inventory.id', 'inventory.name'])
+      .loadRelationCountAndMap('inventory.productCount', 'inventory.inventoryProducts')
+      .getMany();
   }
 
   async findOne(id: number): Promise<Inventory> {
@@ -57,6 +56,7 @@ export class InventoryService {
     if (!inventory) {
       throw new NotFoundException(`Inventory with id ${id} not found`);
     }
+    inventory.productCount = inventory.inventoryProducts.length;
     return inventory;
   }
 

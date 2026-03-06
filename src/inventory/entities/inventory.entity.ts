@@ -9,6 +9,8 @@ export class Inventory {
   @Column()
   name: string;
 
+  productCount?: number;
+
   @OneToMany(() => InventoryProduct, (inventoryProduct) => inventoryProduct.inventory)
   inventoryProducts: InventoryProduct[];
 }
