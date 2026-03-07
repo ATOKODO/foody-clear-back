@@ -1,68 +1,49 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { getRepositoryToken } from '@nestjs/typeorm';
+import { Product } from 'src/product/entities/product.entity';
+import { PortionUnit } from 'src/product/enums/portion-unit.enum';
+import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 import { InputDayService } from './input-day.service';
-import { InputDayItem } from './entities/input-day-item.entity';
-import { InputDay } from './entities/input-day.entity';
-import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
-import { DataSource } from 'typeorm';
 
 describe('InputDayService', () => {
   let service: InputDayService;
 
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        InputDayService,
-        {
-          provide: DataSource,
-          useValue: {
-            transaction: jest.fn(),
-          },
-        },
-        {
-          provide: getRepositoryToken(InputDay),
-          useValue: {
-            findOne: jest.fn(),
-            create: jest.fn(),
-            save: jest.fn(),
-          },
-        },
-        {
-          provide: getRepositoryToken(InputDayItem),
-          useValue: {
-            createQueryBuilder: jest.fn(() => ({
-              leftJoinAndSelect: jest.fn().mockReturnThis(),
-              where: jest.fn().mockReturnThis(),
-              orderBy: jest.fn().mockReturnThis(),
-              getMany: jest.fn(),
-            })),
-            find: jest.fn(),
-            findOne: jest.fn(),
-            create: jest.fn(),
-            save: jest.fn(),
-            remove: jest.fn(),
-          },
-        },
-        {
-          provide: getRepositoryToken(CycleAssignment),
-          useValue: {
-            createQueryBuilder: jest.fn(() => ({
-              leftJoinAndSelect: jest.fn().mockReturnThis(),
-              where: jest.fn().mockReturnThis(),
-              andWhere: jest.fn().mockReturnThis(),
-              orderBy: jest.fn().mockReturnThis(),
-              addOrderBy: jest.fn().mockReturnThis(),
-              getOne: jest.fn(),
-            })),
-          },
-        },
-      ],
-    }).compile();
+  const buildProduct = (overrides: Partial<Product> = {}): Product =>
+    ({
+      id: 10,
+      quantityNormalized: 200,
+      portionUnit: PortionUnit.SLICE,
+      portionQuantityNormalized: 50,
+      portionCount: 4,
+      ...overrides,
+    }) as Product;
 
-    service = module.get<InputDayService>(InputDayService);
+  beforeEach(() => {
+    service = new InputDayService(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
+  it('should keep portion conversion working with stored portionQuantityNormalized', () => {
+    const qtyNormalized = (service as any).computeQtyNormalized(
+      buildProduct(),
+      2,
+      ProductQuantityInputUnit.SLICE,
+    );
+
+    expect(qtyNormalized).toBe(100);
+  });
+
+  it('should keep portion conversion working with the portionCount fallback', () => {
+    const qtyNormalized = (service as any).computeQtyNormalized(
+      buildProduct({
+        portionQuantityNormalized: null,
+      }),
+      2,
+      ProductQuantityInputUnit.SLICE,
+    );
+
+    expect(qtyNormalized).toBe(100);
   });
 });

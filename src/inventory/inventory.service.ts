@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateInventoryDto } from './dto/create-inventory.dto';
 import { UpdateInventoryDto } from './dto/update-inventory.dto';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -7,10 +11,25 @@ import { Inventory } from './entities/inventory.entity';
 import { Product } from 'src/product/entities/product.entity';
 import { UpdateInventoryProductsDto } from './dto/update-inventory-products.dto';
 import { InventoryProduct } from './entities/inventory-product.entity';
+import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
+import {
+  clampNearZero,
+  computeQtyNormalized,
+  hasEnoughStock,
+  isNearZero,
+  toProductUnits,
+} from 'src/product/product-quantity.util';
 
 type RequestedStockItem = {
   productId: number;
   qty: number;
+  qtyUnit?: ProductQuantityInputUnit;
+};
+
+type ResolvedStockAdjustment = {
+  productId: number;
+  qtyNormalized: number;
+  qtyOnHandInUnits: number;
 };
 
 @Injectable()
@@ -44,7 +63,10 @@ export class InventoryService {
     return this.inventoryRepo
       .createQueryBuilder('inventory')
       .select(['inventory.id', 'inventory.name'])
-      .loadRelationCountAndMap('inventory.productCount', 'inventory.inventoryProducts')
+      .loadRelationCountAndMap(
+        'inventory.productCount',
+        'inventory.inventoryProducts',
+      )
       .getMany();
   }
 
@@ -71,7 +93,10 @@ export class InventoryService {
     });
   }
 
-  async update(id: number, updateInventoryDto: UpdateInventoryDto): Promise<Inventory> {
+  async update(
+    id: number,
+    updateInventoryDto: UpdateInventoryDto,
+  ): Promise<Inventory> {
     const inventory = await this.findOneOrFail(id);
     Object.assign(inventory, updateInventoryDto);
     await this.inventoryRepo.save(inventory);
@@ -83,7 +108,10 @@ export class InventoryService {
     updateInventoryProductsDto: UpdateInventoryProductsDto,
   ): Promise<Inventory> {
     await this.findOneOrFail(id);
-    const requested = this.buildRequestedStock(updateInventoryProductsDto, true);
+    const requested = this.buildRequestedStock(
+      updateInventoryProductsDto,
+      true,
+    );
     await this.addStock(id, requested);
     return this.findOne(id);
   }
@@ -93,15 +121,30 @@ export class InventoryService {
     updateInventoryProductsDto: UpdateInventoryProductsDto,
   ): Promise<Inventory> {
     await this.findOneOrFail(id);
-    const idsToRemove = this.extractRequestedProductIds(updateInventoryProductsDto);
-    if (!idsToRemove.length) {
+    this.assertNoConflictingRemovalPayload(updateInventoryProductsDto);
+
+    const idsToDelete = this.extractExplicitProductIds(
+      updateInventoryProductsDto,
+    );
+    const requestedAdjustments = this.buildRequestedStock(
+      updateInventoryProductsDto,
+      false,
+      false,
+    );
+    if (!idsToDelete.length && !requestedAdjustments.length) {
       throw new BadRequestException('Provide productIds or products to remove');
     }
 
-    await this.inventoryProductRepo.delete({
-      inventoryId: id,
-      productId: In(idsToRemove),
-    });
+    const deletedProductIds = await this.removeStock(id, requestedAdjustments);
+    const idsToRemove = Array.from(
+      new Set([...idsToDelete, ...deletedProductIds]),
+    );
+    if (idsToRemove.length) {
+      await this.inventoryProductRepo.delete({
+        inventoryId: id,
+        productId: In(idsToRemove),
+      });
+    }
 
     return this.findOne(id);
   }
@@ -128,73 +171,94 @@ export class InventoryService {
   private buildRequestedStock(
     dto: CreateInventoryDto | UpdateInventoryProductsDto,
     requirePayload = false,
+    includeProductIds = true,
   ): RequestedStockItem[] {
-    const merged = new Map<number, number>();
+    const requested: RequestedStockItem[] = [];
 
-    (dto.productIds ?? []).forEach((productId) => {
-      merged.set(productId, (merged.get(productId) ?? 0) + 1);
-    });
+    if (includeProductIds) {
+      (dto.productIds ?? []).forEach((productId) => {
+        requested.push({
+          productId,
+          qty: 1,
+        });
+      });
+    }
 
     (dto.products ?? []).forEach((item) => {
-      merged.set(item.productId, (merged.get(item.productId) ?? 0) + item.qty);
+      requested.push({
+        productId: item.productId,
+        qty: item.qty,
+        qtyUnit: item.qtyUnit,
+      });
     });
 
-    if (requirePayload && merged.size === 0) {
+    if (requirePayload && requested.length === 0) {
       throw new BadRequestException('Provide productIds or products');
     }
 
-    return Array.from(merged.entries()).map(([productId, qty]) => ({ productId, qty }));
+    return requested;
   }
 
-  private extractRequestedProductIds(dto: UpdateInventoryProductsDto): number[] {
-    const ids = new Set<number>();
-    (dto.productIds ?? []).forEach((id) => ids.add(id));
-    (dto.products ?? []).forEach((item) => ids.add(item.productId));
-    return Array.from(ids);
+  private extractExplicitProductIds(dto: UpdateInventoryProductsDto): number[] {
+    return Array.from(new Set(dto.productIds ?? []));
   }
 
-  private async addStock(inventoryId: number, requested: RequestedStockItem[]): Promise<void> {
+  private assertNoConflictingRemovalPayload(
+    dto: UpdateInventoryProductsDto,
+  ): void {
+    const explicitIds = new Set(dto.productIds ?? []);
+    const conflictingIds = Array.from(
+      new Set(
+        (dto.products ?? [])
+          .map((item) => item.productId)
+          .filter((productId) => explicitIds.has(productId)),
+      ),
+    );
+
+    if (conflictingIds.length) {
+      throw new BadRequestException(
+        `Product(s) with id(s) ${conflictingIds.join(', ')} cannot be removed both by productIds and products`,
+      );
+    }
+  }
+
+  private async addStock(
+    inventoryId: number,
+    requested: RequestedStockItem[],
+  ): Promise<void> {
     if (!requested.length) {
       return;
     }
 
-    const products = await this.getProductsByIdsOrFail(requested.map((item) => item.productId));
-    const productById = new Map(products.map((product) => [product.id, product]));
-
+    const adjustments = await this.resolveStockAdjustments(requested);
     const existingRows = await this.inventoryProductRepo.findBy({
       inventoryId,
-      productId: In(requested.map((item) => item.productId)),
+      productId: In(adjustments.map((item) => item.productId)),
     });
-    const existingByProductId = new Map(existingRows.map((row) => [row.productId, row]));
+    const existingByProductId = new Map(
+      existingRows.map((row) => [row.productId, row]),
+    );
 
     const toSave: InventoryProduct[] = [];
 
-    requested.forEach((item) => {
-      const product = productById.get(item.productId);
-      if (!product) {
-        throw new NotFoundException(`Product with id ${item.productId} not found`);
-      }
-
-      if (product.quantityNormalized == null || product.quantityNormalized <= 0) {
-        throw new BadRequestException(
-          `Product #${product.id} has no valid quantityNormalized and cannot be stocked`,
-        );
-      }
-
-      const normalizedDelta = item.qty * product.quantityNormalized;
-      const existing = existingByProductId.get(item.productId);
+    adjustments.forEach((adjustment) => {
+      const existing = existingByProductId.get(adjustment.productId);
       if (existing) {
-        existing.qtyOnHandInUnits += item.qty;
-        existing.qtyOnHandNormalized += normalizedDelta;
+        existing.qtyOnHandInUnits = clampNearZero(
+          existing.qtyOnHandInUnits + adjustment.qtyOnHandInUnits,
+        );
+        existing.qtyOnHandNormalized = clampNearZero(
+          existing.qtyOnHandNormalized + adjustment.qtyNormalized,
+        );
         toSave.push(existing);
         return;
       }
 
       const created = this.inventoryProductRepo.create({
         inventoryId,
-        productId: item.productId,
-        qtyOnHandInUnits: item.qty,
-        qtyOnHandNormalized: normalizedDelta,
+        productId: adjustment.productId,
+        qtyOnHandInUnits: adjustment.qtyOnHandInUnits,
+        qtyOnHandNormalized: adjustment.qtyNormalized,
       });
       toSave.push(created);
     });
@@ -202,14 +266,123 @@ export class InventoryService {
     await this.inventoryProductRepo.save(toSave);
   }
 
-  private async getProductsByIdsOrFail(productIds: number[]): Promise<Product[]> {
+  private async removeStock(
+    inventoryId: number,
+    requested: RequestedStockItem[],
+  ): Promise<number[]> {
+    if (!requested.length) {
+      return [];
+    }
+
+    const adjustments = await this.resolveStockAdjustments(requested);
+    const existingRows = await this.inventoryProductRepo.findBy({
+      inventoryId,
+      productId: In(adjustments.map((item) => item.productId)),
+    });
+    const existingByProductId = new Map(
+      existingRows.map((row) => [row.productId, row]),
+    );
+
+    const toSave: InventoryProduct[] = [];
+    const idsToDelete: number[] = [];
+
+    adjustments.forEach((adjustment) => {
+      const existing = existingByProductId.get(adjustment.productId);
+      if (!existing) {
+        throw new BadRequestException(
+          `Product #${adjustment.productId} is not stocked in inventory #${inventoryId}`,
+        );
+      }
+
+      if (
+        !hasEnoughStock(existing.qtyOnHandNormalized, adjustment.qtyNormalized)
+      ) {
+        throw new BadRequestException(
+          `Not enough stock in inventory #${inventoryId} for product #${adjustment.productId}`,
+        );
+      }
+
+      existing.qtyOnHandNormalized = clampNearZero(
+        existing.qtyOnHandNormalized - adjustment.qtyNormalized,
+      );
+      existing.qtyOnHandInUnits = clampNearZero(
+        existing.qtyOnHandInUnits - adjustment.qtyOnHandInUnits,
+      );
+
+      if (isNearZero(existing.qtyOnHandNormalized)) {
+        idsToDelete.push(adjustment.productId);
+        return;
+      }
+
+      toSave.push(existing);
+    });
+
+    if (toSave.length) {
+      await this.inventoryProductRepo.save(toSave);
+    }
+
+    return idsToDelete;
+  }
+
+  private async resolveStockAdjustments(
+    requested: RequestedStockItem[],
+  ): Promise<ResolvedStockAdjustment[]> {
+    const products = await this.getProductsByIdsOrFail(
+      requested.map((item) => item.productId),
+    );
+    const productById = new Map(
+      products.map((product) => [product.id, product]),
+    );
+    const aggregated = new Map<number, ResolvedStockAdjustment>();
+
+    requested.forEach((item) => {
+      const product = productById.get(item.productId);
+      if (!product) {
+        throw new NotFoundException(
+          `Product with id ${item.productId} not found`,
+        );
+      }
+
+      const qtyNormalized = computeQtyNormalized(
+        product,
+        item.qty,
+        item.qtyUnit ?? ProductQuantityInputUnit.UNIT,
+      );
+      const qtyOnHandInUnits = toProductUnits(product, qtyNormalized);
+      const current = aggregated.get(item.productId);
+
+      if (current) {
+        current.qtyNormalized = clampNearZero(
+          current.qtyNormalized + qtyNormalized,
+        );
+        current.qtyOnHandInUnits = clampNearZero(
+          current.qtyOnHandInUnits + qtyOnHandInUnits,
+        );
+        return;
+      }
+
+      aggregated.set(item.productId, {
+        productId: item.productId,
+        qtyNormalized,
+        qtyOnHandInUnits,
+      });
+    });
+
+    return Array.from(aggregated.values());
+  }
+
+  private async getProductsByIdsOrFail(
+    productIds: number[],
+  ): Promise<Product[]> {
     const uniqueIds = Array.from(new Set(productIds));
     const products = await this.productRepo.findBy({ id: In(uniqueIds) });
 
     if (products.length !== uniqueIds.length) {
       const foundIds = new Set(products.map((product) => product.id));
       const missingIds = uniqueIds.filter((id) => !foundIds.has(id));
-      throw new NotFoundException(`Product(s) with id(s) ${missingIds.join(', ')} not found`);
+      throw new NotFoundException(
+        `Product(s) with id(s) ${missingIds.join(', ')} not found`,
+      );
     }
 
     return products;
