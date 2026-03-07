@@ -67,4 +67,7 @@ export class InputDayItem {
 
   @CreateDateColumn({ type: 'timestamptz' })
   insertedAt: Date;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  occurredAt: Date | null;
 }

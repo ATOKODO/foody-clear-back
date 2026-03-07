@@ -49,11 +49,21 @@ type InputDayItemSummary = {
   productId: number;
   productName: string;
   inventoryId: number | null;
+  slotId: number | null;
+  slotKey: string | null;
   qty: number;
   qtyUnit: ProductQuantityInputUnit | null;
   qtyNormalized: number;
   insertedAt: string;
+  occurredAt: string;
   nutritionValue: NutritionTotals;
+};
+
+type ParsedSlotInput = {
+  hasSlotId: boolean;
+  slotId: number | null;
+  hasSlotKey: boolean;
+  slotKey: string | null;
 };
 
 type DayContext = {
@@ -181,7 +191,7 @@ export class InputDayService {
     });
   }
 
-  async updateItemQty(
+  async updateItem(
     dateLocal: string,
     itemId: number,
     dto: UpdateInputDayItemDto,
@@ -191,55 +201,80 @@ export class InputDayService {
       const item = await this.findItemOrFail(itemId, manager, true);
       this.assertItemDate(item, normalizedDateLocal);
 
-      if (dto.qty <= 0) {
-        throw new BadRequestException('qty must be greater than 0');
+      const nextDateLocal = this.hasOwn(dto, 'dateLocal')
+        ? this.validateDateLocal(
+            this.parseRequiredString(dto.dateLocal, 'dateLocal'),
+            'dateLocal',
+          )
+        : normalizedDateLocal;
+      const nextContext = await this.getDayContext(nextDateLocal);
+
+      const nextProductId = this.hasOwn(dto, 'productId')
+        ? this.parsePositiveInt(dto.productId, 'productId')
+        : item.product.id;
+      const nextProduct =
+        nextProductId === item.product.id
+          ? item.product
+          : await this.findProductById(manager, nextProductId);
+
+      const currentInventoryId = item.inventoryId ?? item.inventory?.id ?? null;
+      const nextInventoryId = this.hasOwn(dto, 'inventoryId')
+        ? this.parseNullablePositiveInt(dto.inventoryId, 'inventoryId')
+        : currentInventoryId;
+
+      if (!nextInventoryId) {
+        throw new BadRequestException(
+          `InputDayItem #${item.id} has no linked inventory; provide inventoryId to update it`,
+        );
       }
 
-      const qtyUnit =
-        dto.qtyUnit ?? item.qtyUnit ?? this.getDefaultInputUnit(item.product);
+      const nextInventory =
+        currentInventoryId === nextInventoryId &&
+        item.inventory?.id === nextInventoryId
+          ? item.inventory
+          : await this.findInventoryById(manager, nextInventoryId);
+
+      const nextQty = this.hasOwn(dto, 'qty')
+        ? this.parsePositiveNumber(dto.qty, 'qty')
+        : item.qty;
+      const nextQtyUnit = this.hasOwn(dto, 'qtyUnit')
+        ? this.parseQtyUnit(dto.qtyUnit, 'qtyUnit')
+        : item.qtyUnit ?? this.getDefaultInputUnit(nextProduct);
       const nextQtyNormalized = this.computeQtyNormalized(
-        item.product,
-        dto.qty,
-        qtyUnit,
+        nextProduct,
+        nextQty,
+        nextQtyUnit,
       );
-      const currentQtyNormalized = this.resolveStoredQtyNormalized(item);
-      const deltaNormalized = nextQtyNormalized - currentQtyNormalized;
 
-      if (!isNearZero(deltaNormalized)) {
-        if (!item.inventoryId) {
-          throw new BadRequestException(
-            `InputDayItem #${item.id} has no linked inventory to adjust stock`,
-          );
-        }
+      await this.reconcileItemStockUpdate(manager, item, {
+        inventoryId: nextInventoryId,
+        product: nextProduct,
+        qtyNormalized: nextQtyNormalized,
+      });
 
-        const stockRow = await this.getLockedInventoryProduct(
-          manager,
-          item.inventoryId,
-          item.product.id,
-        );
+      const slotSelection = await this.resolveSlotSelection(
+        manager,
+        nextContext,
+        this.parseSlotInput(dto),
+        item,
+      );
+      const nextOccurredAt = this.hasOwn(dto, 'occurredAt')
+        ? this.parseNullableDateTime(dto.occurredAt, 'occurredAt')
+        : item.occurredAt ?? item.insertedAt;
 
-        if (
-          deltaNormalized > 0 &&
-          !hasEnoughStock(stockRow.qtyOnHandNormalized, deltaNormalized)
-        ) {
-          throw new BadRequestException(
-            `Not enough stock in inventory #${item.inventoryId} for product #${item.product.id}`,
-          );
-        }
-
-        stockRow.qtyOnHandNormalized = clampNearZero(
-          stockRow.qtyOnHandNormalized - deltaNormalized,
-        );
-        stockRow.qtyOnHandInUnits = clampNearZero(
-          stockRow.qtyOnHandInUnits -
-            this.toProductUnits(item.product, deltaNormalized),
-        );
-        await manager.getRepository(InventoryProduct).save(stockRow);
-      }
-
-      item.qty = dto.qty;
-      item.qtyUnit = qtyUnit;
+      item.inputDay =
+        nextDateLocal === normalizedDateLocal
+          ? item.inputDay
+          : await this.getOrCreateInputDay(nextDateLocal, manager);
+      item.product = nextProduct;
+      item.inventory = nextInventory;
+      item.inventoryId = nextInventoryId;
+      item.qty = nextQty;
+      item.qtyUnit = nextQtyUnit;
       item.qtyNormalized = nextQtyNormalized;
+      item.slot = slotSelection.slot;
+      item.slotKey = slotSelection.slotKey;
+      item.occurredAt = nextOccurredAt;
 
       return manager.getRepository(InputDayItem).save(item);
     });
@@ -278,6 +313,7 @@ export class InputDayService {
     const allItems = await this.inputDayItemRepo
       .createQueryBuilder('item')
       .leftJoinAndSelect('item.inputDay', 'inputDay')
+      .leftJoinAndSelect('item.slot', 'slot')
       .leftJoinAndSelect('item.product', 'product')
       .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
       .where('inputDay.dateLocal = :dateLocal', { dateLocal })
@@ -307,30 +343,37 @@ export class InputDayService {
         item.insertedAt instanceof Date
           ? item.insertedAt.toISOString()
           : String(item.insertedAt);
+      const occurredAtIso = this.resolveOccurredAt(item).toISOString();
       const qtyNormalized = this.resolveStoredQtyNormalized(item);
       const nutritionValue = this.computeItemNutritionValue(
         item.product,
         qtyNormalized,
       );
+      const resolvedSlotKey = this.resolveStoredSlotKey(item);
       const summary: InputDayItemSummary = {
         id: item.id,
         productId: item.product.id,
         productName: item.product.name,
         inventoryId: item.inventoryId ?? item.inventory?.id ?? null,
+        slotId: item.slot?.id ?? null,
+        slotKey: resolvedSlotKey,
         qty: item.qty,
         qtyUnit: item.qtyUnit ?? null,
         qtyNormalized,
         insertedAt: insertedAtIso,
+        occurredAt: occurredAtIso,
         nutritionValue,
       };
 
       flattenedItems.push(summary);
 
-      const matchingSlot = this.resolveSlotForInsertedAt(
-        item.insertedAt,
-        orderedSlots,
-        timezone,
-      );
+      const matchingSlot =
+        (resolvedSlotKey ? slotMap.get(resolvedSlotKey)?.descriptor ?? null : null) ??
+        this.resolveSlotForDateTime(
+          this.resolveOccurredAt(item),
+          orderedSlots,
+          timezone,
+        );
       if (matchingSlot) {
         slotMap.get(matchingSlot.slotKey)?.items.push(summary);
       }
@@ -487,6 +530,105 @@ export class InputDayService {
     return Math.floor(target.diff(start, 'days').days);
   }
 
+  private hasOwn(value: object, field: string): boolean {
+    return Object.prototype.hasOwnProperty.call(value, field);
+  }
+
+  private parseRequiredString(value: unknown, field: string): string {
+    if (typeof value !== 'string') {
+      throw new BadRequestException(`${field} must be a string`);
+    }
+
+    const normalized = value.trim();
+    if (!normalized.length) {
+      throw new BadRequestException(`${field} must not be empty`);
+    }
+
+    return normalized;
+  }
+
+  private parsePositiveInt(value: unknown, field: string): number {
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      throw new BadRequestException(`${field} must be an integer >= 1`);
+    }
+
+    return parsed;
+  }
+
+  private parseNullablePositiveInt(
+    value: unknown,
+    field: string,
+  ): number | null {
+    if (value == null || value === '') {
+      return null;
+    }
+
+    return this.parsePositiveInt(value, field);
+  }
+
+  private parsePositiveNumber(value: unknown, field: string): number {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      throw new BadRequestException(`${field} must be a number > 0`);
+    }
+
+    return parsed;
+  }
+
+  private parseQtyUnit(
+    value: unknown,
+    field: string,
+  ): ProductQuantityInputUnit {
+    if (
+      typeof value !== 'string' ||
+      !Object.values(ProductQuantityInputUnit).includes(
+        value as ProductQuantityInputUnit,
+      )
+    ) {
+      throw new BadRequestException(
+        `${field} must be one of ${Object.values(ProductQuantityInputUnit).join(', ')}`,
+      );
+    }
+
+    return value as ProductQuantityInputUnit;
+  }
+
+  private parseNullableString(value: unknown, field: string): string | null {
+    if (value == null) {
+      return null;
+    }
+
+    if (typeof value !== 'string') {
+      throw new BadRequestException(`${field} must be a string`);
+    }
+
+    const normalized = value.trim();
+    return normalized.length ? normalized : null;
+  }
+
+  private parseNullableDateTime(value: unknown, field: string): Date | null {
+    if (value == null || value === '') {
+      return null;
+    }
+
+    if (typeof value !== 'string') {
+      throw new BadRequestException(`${field} must be an ISO-8601 string`);
+    }
+
+    const normalized = value.trim();
+    if (!normalized.length) {
+      return null;
+    }
+
+    const parsed = DateTime.fromISO(normalized, { setZone: true });
+    if (!parsed.isValid) {
+      throw new BadRequestException(`${field} must be a valid ISO-8601 date/time`);
+    }
+
+    return parsed.toJSDate();
+  }
+
   private validateDateLocal(value: string, field: string): string {
     const dt = DateTime.fromISO(value);
     if (!dt.isValid || value.length !== 10) {
@@ -497,6 +639,115 @@ export class InputDayService {
     return dt.toFormat('yyyy-LL-dd');
   }
 
+  private parseSlotInput(
+    dto: Pick<CreateInputDayItemDto | UpdateInputDayItemDto, 'slotId' | 'slotKey'>,
+  ): ParsedSlotInput {
+    const hasSlotId = this.hasOwn(dto, 'slotId');
+    const hasSlotKey = this.hasOwn(dto, 'slotKey');
+
+    return {
+      hasSlotId,
+      slotId: hasSlotId
+        ? this.parseNullablePositiveInt(dto.slotId, 'slotId')
+        : null,
+      hasSlotKey,
+      slotKey: hasSlotKey
+        ? this.parseNullableString(dto.slotKey, 'slotKey')
+        : null,
+    };
+  }
+
+  private async resolveSlotSelection(
+    manager: EntityManager,
+    context: DayContext,
+    slotInput: ParsedSlotInput,
+    current?: Pick<InputDayItem, 'slot' | 'slotKey'>,
+  ): Promise<{ slot: Slot | null; slotKey: string | null }> {
+    let slot = current?.slot ?? null;
+    let slotKey = current?.slotKey ?? null;
+
+    if (slotInput.hasSlotId) {
+      if (slotInput.slotId == null) {
+        slot = null;
+        if (!slotInput.hasSlotKey) {
+          slotKey = null;
+        }
+      } else {
+        slot = await this.findSlotById(manager, slotInput.slotId);
+        this.assertSlotMatchesContext(slot.id, context);
+        if (!slotInput.hasSlotKey) {
+          slotKey = slot.key;
+        }
+      }
+    }
+
+    if (slotInput.hasSlotKey) {
+      slotKey = slotInput.slotKey;
+    }
+
+    return {
+      slot,
+      slotKey: slotKey?.length ? slotKey : null,
+    };
+  }
+
+  private assertSlotMatchesContext(slotId: number, context: DayContext): void {
+    if (!context.daySet) {
+      return;
+    }
+
+    const belongsToActiveDaySet = (context.daySet.slots ?? []).some(
+      (candidate) => candidate.id === slotId,
+    );
+    if (!belongsToActiveDaySet) {
+      throw new BadRequestException(
+        `slotId ${slotId} does not belong to the active DaySet`,
+      );
+    }
+  }
+
+  private async findProductById(
+    manager: EntityManager,
+    productId: number,
+  ): Promise<Product> {
+    const product = await manager
+      .getRepository(Product)
+      .findOne({ where: { id: productId } });
+    if (!product) {
+      throw new NotFoundException(`Product with id ${productId} not found`);
+    }
+
+    return product;
+  }
+
+  private async findInventoryById(
+    manager: EntityManager,
+    inventoryId: number,
+  ): Promise<Inventory> {
+    const inventory = await manager
+      .getRepository(Inventory)
+      .findOne({ where: { id: inventoryId } });
+    if (!inventory) {
+      throw new NotFoundException(`Inventory with id ${inventoryId} not found`);
+    }
+
+    return inventory;
+  }
+
+  private async findSlotById(
+    manager: EntityManager,
+    slotId: number,
+  ): Promise<Slot> {
+    const slot = await manager
+      .getRepository(Slot)
+      .findOne({ where: { id: slotId } });
+    if (!slot) {
+      throw new NotFoundException(`Slot with id ${slotId} not found`);
+    }
+
+    return slot;
+  }
+
   private async createItemForContext(
     manager: EntityManager,
     dateLocal: string,
@@ -504,28 +755,15 @@ export class InputDayService {
     dto: CreateInputDayItemDto,
   ): Promise<InputDayItem> {
     const inputDay = await this.getOrCreateInputDay(dateLocal, manager);
-    const product = await manager
-      .getRepository(Product)
-      .findOne({ where: { id: dto.productId } });
-    if (!product) {
-      throw new NotFoundException(`Product with id ${dto.productId} not found`);
-    }
-
-    const inventory = await manager.getRepository(Inventory).findOne({
-      where: { id: dto.inventoryId },
-    });
-    if (!inventory) {
-      throw new NotFoundException(
-        `Inventory with id ${dto.inventoryId} not found`,
-      );
-    }
-
-    if (dto.qty <= 0) {
-      throw new BadRequestException('qty must be greater than 0');
-    }
-
-    const qtyUnit = dto.qtyUnit ?? this.getDefaultInputUnit(product);
-    const qtyNormalized = this.computeQtyNormalized(product, dto.qty, qtyUnit);
+    const productId = this.parsePositiveInt(dto.productId, 'productId');
+    const inventoryId = this.parsePositiveInt(dto.inventoryId, 'inventoryId');
+    const qty = this.parsePositiveNumber(dto.qty, 'qty');
+    const product = await this.findProductById(manager, productId);
+    const inventory = await this.findInventoryById(manager, inventoryId);
+    const qtyUnit = this.hasOwn(dto, 'qtyUnit')
+      ? this.parseQtyUnit(dto.qtyUnit, 'qtyUnit')
+      : this.getDefaultInputUnit(product);
+    const qtyNormalized = this.computeQtyNormalized(product, qty, qtyUnit);
     const stockRow = await this.getLockedInventoryProduct(
       manager,
       inventory.id,
@@ -537,30 +775,14 @@ export class InputDayService {
       );
     }
 
-    let selectedSlot: Slot | null = null;
-    if (dto.slotId) {
-      const slot = await manager
-        .getRepository(Slot)
-        .findOne({ where: { id: dto.slotId } });
-      if (!slot) {
-        throw new NotFoundException(`Slot with id ${dto.slotId} not found`);
-      }
-
-      if (context.daySet) {
-        const belongsToActiveDaySet = (context.daySet.slots ?? []).some(
-          (candidate) => candidate.id === dto.slotId,
-        );
-        if (!belongsToActiveDaySet) {
-          throw new BadRequestException(
-            `slotId ${dto.slotId} does not belong to the active DaySet`,
-          );
-        }
-      }
-
-      selectedSlot = slot;
-    }
-
-    const slotKey = dto.slotKey?.trim() ?? null;
+    const slotSelection = await this.resolveSlotSelection(
+      manager,
+      context,
+      this.parseSlotInput(dto),
+    );
+    const occurredAt = this.hasOwn(dto, 'occurredAt')
+      ? this.parseNullableDateTime(dto.occurredAt, 'occurredAt') ?? new Date()
+      : new Date();
 
     stockRow.qtyOnHandNormalized = clampNearZero(
       stockRow.qtyOnHandNormalized - qtyNormalized,
@@ -575,11 +797,12 @@ export class InputDayService {
       product,
       inventory,
       inventoryId: inventory.id,
-      qty: dto.qty,
+      qty,
       qtyUnit,
       qtyNormalized,
-      slot: selectedSlot,
-      slotKey: slotKey?.length ? slotKey : null,
+      slot: slotSelection.slot,
+      slotKey: slotSelection.slotKey,
+      occurredAt,
     });
     return manager.getRepository(InputDayItem).save(item);
   }
@@ -598,8 +821,8 @@ export class InputDayService {
     };
   }
 
-  private resolveSlotForInsertedAt(
-    insertedAt: Date | string,
+  private resolveSlotForDateTime(
+    value: Date | string,
     slots: SlotDescriptor[],
     timezone: string,
   ): SlotDescriptor | null {
@@ -608,9 +831,7 @@ export class InputDayService {
     }
 
     const parsedDate =
-      insertedAt instanceof Date
-        ? insertedAt
-        : DateTime.fromISO(String(insertedAt)).toJSDate();
+      value instanceof Date ? value : DateTime.fromISO(String(value)).toJSDate();
     let zonedDateTime = DateTime.fromJSDate(parsedDate, {
       zone: 'utc',
     }).setZone(timezone);
@@ -722,6 +943,114 @@ export class InputDayService {
 
     const fallbackUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product);
     return this.computeQtyNormalized(item.product, item.qty, fallbackUnit);
+  }
+
+  private resolveOccurredAt(
+    item: Pick<InputDayItem, 'occurredAt' | 'insertedAt'>,
+  ): Date {
+    const value = item.occurredAt ?? item.insertedAt;
+    return value instanceof Date ? value : new Date(String(value));
+  }
+
+  private resolveStoredSlotKey(
+    item: Pick<InputDayItem, 'slot' | 'slotKey'>,
+  ): string | null {
+    const resolved = item.slot?.key ?? item.slotKey ?? null;
+    return resolved?.trim().length ? resolved.trim() : null;
+  }
+
+  private async reconcileItemStockUpdate(
+    manager: EntityManager,
+    item: InputDayItem,
+    nextState: {
+      inventoryId: number;
+      product: Product;
+      qtyNormalized: number;
+    },
+  ): Promise<void> {
+    const currentQtyNormalized = this.resolveStoredQtyNormalized(item);
+    const currentInventoryId = item.inventoryId ?? item.inventory?.id ?? null;
+    const currentProduct = item.product;
+    const targetsSameStock =
+      currentInventoryId === nextState.inventoryId &&
+      currentProduct.id === nextState.product.id;
+
+    if (targetsSameStock) {
+      const deltaNormalized = nextState.qtyNormalized - currentQtyNormalized;
+
+      if (isNearZero(deltaNormalized)) {
+        return;
+      }
+
+      if (!currentInventoryId) {
+        throw new BadRequestException(
+          `InputDayItem #${item.id} has no linked inventory to adjust stock`,
+        );
+      }
+
+      const stockRow = await this.getLockedInventoryProduct(
+        manager,
+        currentInventoryId,
+        currentProduct.id,
+      );
+
+      if (
+        deltaNormalized > 0 &&
+        !hasEnoughStock(stockRow.qtyOnHandNormalized, deltaNormalized)
+      ) {
+        throw new BadRequestException(
+          `Not enough stock in inventory #${currentInventoryId} for product #${currentProduct.id}`,
+        );
+      }
+
+      stockRow.qtyOnHandNormalized = clampNearZero(
+        stockRow.qtyOnHandNormalized - deltaNormalized,
+      );
+      stockRow.qtyOnHandInUnits = clampNearZero(
+        stockRow.qtyOnHandInUnits -
+          this.toProductUnits(currentProduct, deltaNormalized),
+      );
+      await manager.getRepository(InventoryProduct).save(stockRow);
+      return;
+    }
+
+    if (currentInventoryId) {
+      const currentStockRow = await this.getLockedInventoryProduct(
+        manager,
+        currentInventoryId,
+        currentProduct.id,
+      );
+      currentStockRow.qtyOnHandNormalized = clampNearZero(
+        currentStockRow.qtyOnHandNormalized + currentQtyNormalized,
+      );
+      currentStockRow.qtyOnHandInUnits = clampNearZero(
+        currentStockRow.qtyOnHandInUnits +
+          this.toProductUnits(currentProduct, currentQtyNormalized),
+      );
+      await manager.getRepository(InventoryProduct).save(currentStockRow);
+    }
+
+    const nextStockRow = await this.getLockedInventoryProduct(
+      manager,
+      nextState.inventoryId,
+      nextState.product.id,
+    );
+    if (
+      !hasEnoughStock(nextStockRow.qtyOnHandNormalized, nextState.qtyNormalized)
+    ) {
+      throw new BadRequestException(
+        `Not enough stock in inventory #${nextState.inventoryId} for product #${nextState.product.id}`,
+      );
+    }
+
+    nextStockRow.qtyOnHandNormalized = clampNearZero(
+      nextStockRow.qtyOnHandNormalized - nextState.qtyNormalized,
+    );
+    nextStockRow.qtyOnHandInUnits = clampNearZero(
+      nextStockRow.qtyOnHandInUnits -
+        this.toProductUnits(nextState.product, nextState.qtyNormalized),
+    );
+    await manager.getRepository(InventoryProduct).save(nextStockRow);
   }
 
   private async getLockedInventoryProduct(

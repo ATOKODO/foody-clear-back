@@ -47,12 +47,12 @@ export class InputDayController {
   }
 
   @Patch(':dateLocal/items/:itemId')
-  updateItemQty(
+  updateItem(
     @Param('dateLocal') dateLocal: string,
     @Param('itemId') itemId: string,
     @Body() updateInputDayItemDto: UpdateInputDayItemDto,
   ) {
-    return this.inputDayService.updateItemQty(dateLocal, +itemId, updateInputDayItemDto);
+    return this.inputDayService.updateItem(dateLocal, +itemId, updateInputDayItemDto);
   }
 
   @Delete(':dateLocal/items/:itemId')

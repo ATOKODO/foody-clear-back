@@ -16,7 +16,7 @@ describe('InputDayController', () => {
             getInputDay: jest.fn(),
             createItem: jest.fn(),
             createItems: jest.fn(),
-            updateItemQty: jest.fn(),
+            updateItem: jest.fn(),
             removeItem: jest.fn(),
           },
         },

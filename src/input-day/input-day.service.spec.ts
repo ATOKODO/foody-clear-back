@@ -46,4 +46,53 @@ describe('InputDayService', () => {
 
     expect(qtyNormalized).toBe(100);
   });
+
+  it('should fall back to insertedAt when occurredAt is missing', () => {
+    const insertedAt = new Date('2026-03-07T08:30:00.000Z');
+
+    const resolved = (service as any).resolveOccurredAt({
+      occurredAt: null,
+      insertedAt,
+    });
+
+    expect(resolved).toEqual(insertedAt);
+  });
+
+  it('should prefer the linked slot key over the raw slotKey override', () => {
+    const slotKey = (service as any).resolveStoredSlotKey({
+      slot: { key: 'breakfast' },
+      slotKey: 'legacy-slot',
+    });
+
+    expect(slotKey).toBe('breakfast');
+  });
+
+  it('should resolve slots from the business datetime', () => {
+    const resolved = (service as any).resolveSlotForDateTime(
+      new Date('2026-03-07T08:30:00.000Z'),
+      [
+        {
+          slotId: 1,
+          slotKey: 'breakfast',
+          title: 'Breakfast',
+          sortOrder: 1,
+          startTime: '07:00:00',
+          endTime: '10:00:00',
+          nutritionValue: null,
+        },
+        {
+          slotId: 2,
+          slotKey: 'lunch',
+          title: 'Lunch',
+          sortOrder: 2,
+          startTime: '12:00:00',
+          endTime: '14:00:00',
+          nutritionValue: null,
+        },
+      ],
+      'UTC',
+    );
+
+    expect(resolved?.slotKey).toBe('breakfast');
+  });
 });

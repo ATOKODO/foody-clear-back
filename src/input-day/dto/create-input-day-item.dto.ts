@@ -1,4 +1,12 @@
-import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import {
+  IsDateString,
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 
 export class CreateInputDayItemDto {
@@ -26,4 +34,8 @@ export class CreateInputDayItemDto {
   @IsOptional()
   @IsString()
   slotKey?: string;
+
+  @IsOptional()
+  @IsDateString()
+  occurredAt?: string;
 }
