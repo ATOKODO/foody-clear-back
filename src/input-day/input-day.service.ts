@@ -1341,7 +1341,7 @@ export class InputDayService {
       .where('item.id = :itemId', { itemId });
 
     if (withLock) {
-      query.setLock('pessimistic_write');
+      query.setLock('pessimistic_write', undefined, ['item']);
     }
 
     const item = await query.getOne();

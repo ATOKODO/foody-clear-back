@@ -95,4 +95,28 @@ describe('InputDayService', () => {
 
     expect(resolved?.slotKey).toBe('breakfast');
   });
+
+  it('should lock only the base item row when loading an item for update', async () => {
+    const query = {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue({ id: 6 }),
+    };
+    const repo = {
+      createQueryBuilder: jest.fn().mockReturnValue(query),
+    };
+    const manager = {
+      getRepository: jest.fn().mockReturnValue(repo),
+    };
+
+    const result = await (service as any).findItemOrFail(6, manager, true);
+
+    expect(result).toEqual({ id: 6 });
+    expect(query.setLock).toHaveBeenCalledWith(
+      'pessimistic_write',
+      undefined,
+      ['item'],
+    );
+  });
 });
