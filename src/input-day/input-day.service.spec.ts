@@ -1,4 +1,7 @@
 import { Product } from 'src/product/entities/product.entity';
+import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
+import { NutritionReference } from 'src/nutrition-value/enums/nutrition-reference.enum';
+import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
 import { PortionUnit } from 'src/product/enums/portion-unit.enum';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 import { InputDayService } from './input-day.service';
@@ -119,4 +122,208 @@ describe('InputDayService', () => {
       ['item'],
     );
   });
+
+  it('should not wrap day sets when the cycle has fewer day sets than days', async () => {
+    const assignmentQuery = createAssignmentQueryBuilder({
+      id: 1,
+      startDateLocal: '2026-03-01',
+      endDateLocal: '2026-03-07',
+      cycle: {
+        nutritionValues: [
+          nutritionValue(NutritionKey.PROTEIN, 180),
+          nutritionValue(NutritionKey.CARBOHYDRATE, 120),
+          nutritionValue(NutritionKey.FAT, 60),
+        ],
+        daySetOrder: [2, 1],
+        daySets: [
+          {
+            id: 1,
+            title: 'Repos',
+            nutritionValues: [],
+            slots: [],
+          },
+          {
+            id: 2,
+            title: 'Training',
+            nutritionValues: [],
+            slots: [],
+          },
+        ],
+      },
+    });
+
+    service = new InputDayService(
+      {} as never,
+      {} as never,
+      { createQueryBuilder: jest.fn() } as never,
+      { createQueryBuilder: jest.fn().mockReturnValue(assignmentQuery) } as never,
+    );
+
+    const context = await (service as any).getDayContext('2026-03-04');
+
+    expect(context.dayIndex).toBe(3);
+    expect(context.daySet).toBeNull();
+    expect(context.slots).toEqual([]);
+    expect(context.cycleTargets).toEqual({
+      proteins: 180,
+      carbs: 120,
+      lipids: 60,
+    });
+  });
+
+  it('should return cycle targets when no day set is active for the current day', async () => {
+    service = new InputDayService(
+      {} as never,
+      {} as never,
+      { createQueryBuilder: jest.fn().mockReturnValue(createItemsQueryBuilder()) } as never,
+      {} as never,
+    );
+
+    jest.spyOn(service as any, 'getDayContext').mockResolvedValue({
+      assignment: {
+        id: 7,
+        startDateLocal: '2026-03-01',
+        endDateLocal: '2026-03-07',
+        cycle: {
+          id: 4,
+          title: 'Seche',
+        },
+      },
+      daySet: null,
+      dayIndex: 4,
+      slots: [],
+      cycleTargets: {
+        proteins: 180,
+        carbs: 120,
+        lipids: 60,
+      },
+    });
+
+    const response = await (service as any).buildInputDayResponse(
+      '2026-03-05',
+      'UTC',
+    );
+
+    expect(response.daySet).toBeNull();
+    expect(response.totalsMacros.bySlot).toEqual([]);
+    expect(response.totalsMacros.targets).toEqual({
+      proteins: 180,
+      carbs: 120,
+      lipids: 60,
+    });
+    expect(response.totalsMacros.targetSource).toBe('cycle');
+  });
+
+  it('should keep day set targets and slots when a day set is active', async () => {
+    service = new InputDayService(
+      {} as never,
+      {} as never,
+      { createQueryBuilder: jest.fn().mockReturnValue(createItemsQueryBuilder()) } as never,
+      {} as never,
+    );
+
+    jest.spyOn(service as any, 'getDayContext').mockResolvedValue({
+      assignment: {
+        id: 8,
+        startDateLocal: '2026-03-01',
+        endDateLocal: '2026-03-07',
+        cycle: {
+          id: 5,
+          title: 'Masse',
+        },
+      },
+      daySet: {
+        id: 3,
+        title: 'Training',
+        nutritionValues: [
+          nutritionValue(NutritionKey.PROTEIN, 150),
+          nutritionValue(NutritionKey.CARBOHYDRATE, 130),
+          nutritionValue(NutritionKey.FAT, 55),
+        ],
+      },
+      dayIndex: 1,
+      slots: [
+        {
+          slotId: 11,
+          slotKey: 'breakfast',
+          title: 'Breakfast',
+          sortOrder: 1,
+          startTime: '08:00:00',
+          endTime: '09:00:00',
+          nutritionValue: {
+            proteins: 50,
+          },
+        },
+      ],
+      cycleTargets: {
+        proteins: 180,
+        carbs: 120,
+        lipids: 60,
+      },
+    });
+
+    const response = await (service as any).buildInputDayResponse(
+      '2026-03-02',
+      'UTC',
+    );
+
+    expect(response.daySet).toEqual({
+      id: 3,
+      title: 'Training',
+      nutritionValue: {
+        proteins: 150,
+        carbs: 130,
+        lipids: 55,
+      },
+      slots: [
+        {
+          slotId: 11,
+          slotKey: 'breakfast',
+          title: 'Breakfast',
+          sortOrder: 1,
+          startTime: '08:00:00',
+          endTime: '09:00:00',
+          nutritionValue: {
+            proteins: 50,
+          },
+        },
+      ],
+    });
+    expect(response.totalsMacros.targets).toEqual({
+      proteins: 150,
+      carbs: 130,
+      lipids: 55,
+    });
+    expect(response.totalsMacros.targetSource).toBe('daySet');
+    expect(response.totalsMacros.bySlot).toHaveLength(1);
+  });
+
+  function createAssignmentQueryBuilder(assignment: unknown) {
+    return {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(assignment),
+    };
+  }
+
+  function createItemsQueryBuilder(items: unknown[] = []) {
+    return {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(items),
+    };
+  }
+
+  function nutritionValue(nutritionKey: NutritionKey, amount: number) {
+    return {
+      nutritionKey,
+      amount,
+      unit: NutritionUnit.G,
+      reference: NutritionReference.PER_100G,
+    };
+  }
 });

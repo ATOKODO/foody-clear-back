@@ -33,6 +33,7 @@ import {
 
 type NutritionTotals = Record<string, number>;
 type NutritionTotalsOrStatus = Record<string, number | string>;
+type DayTargetSource = 'daySet' | 'cycle' | 'none';
 
 type SlotDescriptor = {
   slotId: number | null;
@@ -71,6 +72,7 @@ type DayContext = {
   daySet: DaySet | null;
   dayIndex: number | null;
   slots: SlotDescriptor[];
+  cycleTargets: NutritionTotals | null;
 };
 
 const INCOMPLETE_NUTRITION_VALUE = 'donnee incomplete';
@@ -386,7 +388,9 @@ export class InputDayService {
           this.extractNutritionTotals(context.daySet.nutritionValues),
         )
       : null;
-    const dayTargetKeys = daySetTargets ? Object.keys(daySetTargets) : [];
+    const dayTargets = this.resolveDayTargets(context, daySetTargets);
+    const dayTargetKeys = dayTargets ? Object.keys(dayTargets) : [];
+    const dayTargetSource = this.resolveDayTargetSource(context);
 
     const totalsBySlot = sortedSlotEntries.map((entry) => {
       const slotTargets = entry.descriptor.nutritionValue;
@@ -437,12 +441,13 @@ export class InputDayService {
       totalsMacros: {
         bySlot: totalsBySlot,
         dayTotal: dayAggregation.totals,
-        targets: daySetTargets,
+        targets: dayTargets,
         deltaToTargets: this.computeDeltaToTargets(
           dayAggregation.totals,
-          daySetTargets,
+          dayTargets,
         ),
         incompleteNutritionKeys: dayAggregation.incompleteNutritionKeys,
+        targetSource: dayTargetSource,
       },
     };
   }
@@ -468,6 +473,7 @@ export class InputDayService {
         daySet: null,
         dayIndex: null,
         slots: [],
+        cycleTargets: null,
       };
     }
 
@@ -476,10 +482,7 @@ export class InputDayService {
       assignment.cycle.daySets,
       assignment.cycle.daySetOrder,
     );
-    const activeDaySet =
-      orderedDaySets.length > 0
-        ? orderedDaySets[dayIndex % orderedDaySets.length]
-        : null;
+    const activeDaySet = this.resolveActiveDaySet(orderedDaySets, dayIndex);
     const activeDaySetSlots = activeDaySet?.slots ?? [];
 
     const slots = activeDaySet
@@ -493,7 +496,51 @@ export class InputDayService {
       daySet: activeDaySet,
       dayIndex,
       slots,
+      cycleTargets: this.resolveCycleTargets(assignment),
     };
+  }
+
+  private resolveActiveDaySet(orderedDaySets: DaySet[], dayIndex: number): DaySet | null {
+    if (dayIndex < 0 || dayIndex >= orderedDaySets.length) {
+      return null;
+    }
+
+    return orderedDaySets[dayIndex] ?? null;
+  }
+
+  private resolveCycleTargets(assignment: CycleAssignment | null): NutritionTotals | null {
+    if (!assignment) {
+      return null;
+    }
+
+    return this.asNullableNutritionTotals(
+      this.extractNutritionTotals(assignment.cycle.nutritionValues),
+    );
+  }
+
+  private resolveDayTargets(
+    context: Pick<DayContext, 'daySet' | 'cycleTargets'>,
+    daySetTargets: NutritionTotals | null,
+  ): NutritionTotals | null {
+    if (context.daySet) {
+      return daySetTargets;
+    }
+
+    return context.cycleTargets;
+  }
+
+  private resolveDayTargetSource(
+    context: Pick<DayContext, 'assignment' | 'daySet'>,
+  ): DayTargetSource {
+    if (context.daySet) {
+      return 'daySet';
+    }
+
+    if (context.assignment) {
+      return 'cycle';
+    }
+
+    return 'none';
   }
 
   private getOrderedCycleDaySets(
