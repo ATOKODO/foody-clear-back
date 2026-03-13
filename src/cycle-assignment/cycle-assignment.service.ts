@@ -11,6 +11,10 @@ import { Repository } from 'typeorm';
 import { CycleAssignment } from './entities/cycle-assignment.entity';
 import { Cycle } from 'src/cycle/entities/cycle.entity';
 import { DateTime } from 'luxon';
+import {
+  computeCycleEndDateLocal,
+  resolveCycleDurationDays,
+} from 'src/cycle/cycle-duration.util';
 
 @Injectable()
 export class CycleAssignmentService {
@@ -24,14 +28,13 @@ export class CycleAssignmentService {
 
   async create(dto: CreateCycleAssignmentDto): Promise<CycleAssignment> {
     const startDateLocal = this.validateDateLocal(dto.startDateLocal, 'startDateLocal');
-    const endDateLocal = this.validateDateLocal(dto.endDateLocal, 'endDateLocal');
-    this.ensureDateRange(startDateLocal, endDateLocal);
 
     const cycle = await this.cycleRepo.findOne({ where: { id: dto.cycleId } });
     if (!cycle) {
       throw new NotFoundException(`Cycle with id ${dto.cycleId} not found`);
     }
 
+    const endDateLocal = this.computeAssignmentEndDateLocal(startDateLocal, cycle);
     await this.ensureNoOverlap(startDateLocal, endDateLocal);
 
     const assignment = this.assignmentRepo.create({
@@ -88,20 +91,19 @@ export class CycleAssignmentService {
     const startDateLocal = dto.startDateLocal
       ? this.validateDateLocal(dto.startDateLocal, 'startDateLocal')
       : assignment.startDateLocal;
-    const endDateLocal = dto.endDateLocal
-      ? this.validateDateLocal(dto.endDateLocal, 'endDateLocal')
-      : assignment.endDateLocal;
-
-    this.ensureDateRange(startDateLocal, endDateLocal);
-    await this.ensureNoOverlap(startDateLocal, endDateLocal, assignment.id);
+    let cycle = assignment.cycle;
 
     if (dto.cycleId != null) {
-      const cycle = await this.cycleRepo.findOne({ where: { id: dto.cycleId } });
-      if (!cycle) {
+      const nextCycle = await this.cycleRepo.findOne({ where: { id: dto.cycleId } });
+      if (!nextCycle) {
         throw new NotFoundException(`Cycle with id ${dto.cycleId} not found`);
       }
+      cycle = nextCycle;
       assignment.cycle = cycle;
     }
+
+    const endDateLocal = this.computeAssignmentEndDateLocal(startDateLocal, cycle);
+    await this.ensureNoOverlap(startDateLocal, endDateLocal, assignment.id);
 
     assignment.startDateLocal = startDateLocal;
     assignment.endDateLocal = endDateLocal;
@@ -113,6 +115,11 @@ export class CycleAssignmentService {
     if (result.affected === 0) {
       throw new NotFoundException(`CycleAssignment with id ${id} not found`);
     }
+  }
+
+  private computeAssignmentEndDateLocal(startDateLocal: string, cycle: Cycle): string {
+    const durationDays = resolveCycleDurationDays(cycle);
+    return computeCycleEndDateLocal(startDateLocal, durationDays);
   }
 
   private async ensureNoOverlap(

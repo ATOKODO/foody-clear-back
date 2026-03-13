@@ -1,4 +1,4 @@
-import { IsDateString, IsInt, Min } from 'class-validator';
+import { IsDateString, IsInt, IsOptional, Min } from 'class-validator';
 
 export class CreateCycleAssignmentDto {
   @IsInt()
@@ -8,6 +8,7 @@ export class CreateCycleAssignmentDto {
   @IsDateString()
   startDateLocal: string;
 
+  @IsOptional()
   @IsDateString()
-  endDateLocal: string;
+  endDateLocal?: string;
 }

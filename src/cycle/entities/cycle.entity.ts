@@ -47,6 +47,9 @@ export class Cycle {
   })
   nutritionValues: NutritionValue[];
 
+  @Column('int', { nullable: true })
+  durationDays: number | null;
+
   @Column('int')
   durationCount: number;
 

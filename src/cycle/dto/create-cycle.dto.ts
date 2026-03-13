@@ -1,5 +1,4 @@
 import {
-  ArrayNotEmpty,
   ArrayUnique,
   IsArray,
   IsEnum,
@@ -27,17 +26,29 @@ export class CreateCycleDto {
   nutritionValues?: CreateTargetNutritionValueDto[];
 
   @IsInt()
-  @Min(0)
-  durationCount: number;
+  @Min(1)
+  durationDays: number;
 
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  durationCount?: number;
+
+  @IsOptional()
   @IsEnum(CycleDurationType)
-  durationType: CycleDurationType;
+  durationType?: CycleDurationType;
 
   @IsOptional()
   @IsArray()
-  @ArrayNotEmpty()
   @ArrayUnique()
   @IsInt({ each: true })
   @Min(1, { each: true })
   daySetIds?: number[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  daySetOrder?: number[];
 }
