@@ -13,6 +13,7 @@ import { Cycle } from 'src/cycle/entities/cycle.entity';
 import { DateTime } from 'luxon';
 import {
   computeCycleEndDateLocal,
+  normalizeCycleDurationFields,
   resolveCycleDurationDays,
 } from 'src/cycle/cycle-duration.util';
 
@@ -42,14 +43,16 @@ export class CycleAssignmentService {
       startDateLocal,
       endDateLocal,
     });
-    return this.assignmentRepo.save(assignment);
+    const savedAssignment = await this.assignmentRepo.save(assignment);
+    return this.normalizeAssignment(savedAssignment);
   }
 
-  findAll(): Promise<CycleAssignment[]> {
-    return this.assignmentRepo.find({
+  async findAll(): Promise<CycleAssignment[]> {
+    const assignments = await this.assignmentRepo.find({
       relations: { cycle: true },
       order: { startDateLocal: 'ASC', id: 'ASC' },
     });
+    return assignments.map((assignment) => this.normalizeAssignment(assignment));
   }
 
   async getAssignmentsInRange(
@@ -60,7 +63,7 @@ export class CycleAssignmentService {
     const normalizedToDateLocal = this.validateDateLocal(toDateLocal, 'toDateLocal');
     this.ensureDateRange(normalizedFromDateLocal, normalizedToDateLocal);
 
-    return this.assignmentRepo
+    const assignments = await this.assignmentRepo
       .createQueryBuilder('assignment')
       .leftJoinAndSelect('assignment.cycle', 'cycle')
       .where('assignment.startDateLocal <= :toDateLocal', {
@@ -72,6 +75,7 @@ export class CycleAssignmentService {
       .orderBy('assignment.startDateLocal', 'ASC')
       .addOrderBy('assignment.id', 'ASC')
       .getMany();
+    return assignments.map((assignment) => this.normalizeAssignment(assignment));
   }
 
   async findOne(id: number): Promise<CycleAssignment> {
@@ -82,7 +86,7 @@ export class CycleAssignmentService {
     if (!assignment) {
       throw new NotFoundException(`CycleAssignment with id ${id} not found`);
     }
-    return assignment;
+    return this.normalizeAssignment(assignment);
   }
 
   async update(id: number, dto: UpdateCycleAssignmentDto): Promise<CycleAssignment> {
@@ -107,7 +111,8 @@ export class CycleAssignmentService {
 
     assignment.startDateLocal = startDateLocal;
     assignment.endDateLocal = endDateLocal;
-    return this.assignmentRepo.save(assignment);
+    const savedAssignment = await this.assignmentRepo.save(assignment);
+    return this.normalizeAssignment(savedAssignment);
   }
 
   async remove(id: number): Promise<void> {
@@ -120,6 +125,13 @@ export class CycleAssignmentService {
   private computeAssignmentEndDateLocal(startDateLocal: string, cycle: Cycle): string {
     const durationDays = resolveCycleDurationDays(cycle);
     return computeCycleEndDateLocal(startDateLocal, durationDays);
+  }
+
+  private normalizeAssignment(assignment: CycleAssignment): CycleAssignment {
+    return {
+      ...assignment,
+      cycle: normalizeCycleDurationFields(assignment.cycle),
+    };
   }
 
   private async ensureNoOverlap(

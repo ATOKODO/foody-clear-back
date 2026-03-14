@@ -1,11 +1,23 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { CreateCycleDto } from './dto/create-cycle.dto';
-import { UpdateCycleDto } from './dto/update-cycle.dto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
-import { Cycle, CycleDurationType } from './entities/cycle.entity';
+import { DateTime } from 'luxon';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
-import { resolveCycleDurationDays } from './cycle-duration.util';
+import { CreateCycleDto } from './dto/create-cycle.dto';
+import {
+  CycleAssignmentGapMode,
+  CycleAssignmentRescheduleScope,
+  UpdateCycleDto,
+} from './dto/update-cycle.dto';
+import { Cycle } from './entities/cycle.entity';
+import {
+  addDaysToDateLocal,
+  computeCycleEndDateLocal,
+  deriveCycleDurationPresentation,
+  normalizeCycleDurationFields,
+  resolveCycleDurationDays,
+} from './cycle-duration.util';
 import {
   extractAssignedDaySetIds,
   getOrderedCycleDaySets,
@@ -14,9 +26,17 @@ import {
   resolveCycleDaySetTimeline,
 } from './cycle-day-set-order.util';
 
+type CycleAssignmentRescheduleOptions = {
+  scope: CycleAssignmentRescheduleScope;
+  gapMode: CycleAssignmentGapMode;
+  effectiveDateLocal: string;
+};
+
 @Injectable()
 export class CycleService {
   constructor(
+    private readonly dataSource: DataSource,
+
     @InjectRepository(Cycle)
     private readonly cycleRepo: Repository<Cycle>,
 
@@ -42,11 +62,27 @@ export class CycleService {
   }
 
   async update(id: number, updateCycleDto: UpdateCycleDto): Promise<Cycle> {
-    const cycle = await this.findOneEntity(id);
-    const normalizedPayload = await this.normalizeCyclePayload(updateCycleDto, cycle);
-    Object.assign(cycle, normalizedPayload);
-    const savedCycle = await this.cycleRepo.save(cycle);
-    return this.normalizeCycle(savedCycle);
+    return this.dataSource.transaction(async (manager) => {
+      const cycleRepo = manager.getRepository(Cycle);
+      const cycle = await this.findOneEntity(id, manager, true);
+      const previousDurationDays = resolveCycleDurationDays(cycle);
+      const normalizedPayload = await this.normalizeCyclePayload(updateCycleDto, cycle);
+
+      Object.assign(cycle, normalizedPayload);
+      const savedCycle = await cycleRepo.save(cycle);
+      const nextDurationDays = resolveCycleDurationDays(savedCycle);
+
+      if (nextDurationDays !== previousDurationDays) {
+        const rescheduleOptions = this.resolveRescheduleOptions(updateCycleDto);
+        await this.rescheduleAssignmentsForDurationChange(
+          manager,
+          savedCycle.id,
+          rescheduleOptions,
+        );
+      }
+
+      return this.normalizeCycle(savedCycle);
+    });
   }
 
   async remove(id: number): Promise<void> {
@@ -56,12 +92,45 @@ export class CycleService {
     }
   }
 
-  private async findOneEntity(id: number): Promise<Cycle> {
-    const cycle = await this.cycleRepo.findOne({ where: { id } });
-    if (!cycle) {
+  private async findOneEntity(
+    id: number,
+    manager?: EntityManager,
+    lock = false,
+  ): Promise<Cycle> {
+    const repo = manager?.getRepository(Cycle) ?? this.cycleRepo;
+    if (!lock) {
+      const cycle = await repo.findOne({
+        where: { id },
+        relations: { daySets: true, nutritionValues: true },
+      });
+
+      if (!cycle) {
+        throw new NotFoundException(`Cycle with id ${id} not found`);
+      }
+
+      return cycle;
+    }
+
+    const lockedCycle = await repo.findOne({
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+      loadEagerRelations: false,
+    });
+
+    if (!lockedCycle) {
       throw new NotFoundException(`Cycle with id ${id} not found`);
     }
-    return cycle;
+
+    const cycleWithRelations = await repo.findOne({
+      where: { id },
+      relations: { daySets: true, nutritionValues: true },
+    });
+
+    if (!cycleWithRelations) {
+      throw new NotFoundException(`Cycle with id ${id} not found`);
+    }
+
+    return cycleWithRelations;
   }
 
   private async normalizeCyclePayload(
@@ -71,13 +140,14 @@ export class CycleService {
     const durationDays = this.resolveDurationDaysFromPayload(dto, existingCycle);
     const normalizedPayload = {
       ...dto,
-      durationDays,
-      durationCount: this.resolveDurationCount(dto, durationDays, existingCycle),
-      durationType: this.resolveDurationType(dto, existingCycle),
+      ...deriveCycleDurationPresentation(durationDays),
     } as unknown as Partial<Cycle>;
 
     delete (normalizedPayload as Partial<CreateCycleDto>).daySetIds;
     delete (normalizedPayload as Partial<CreateCycleDto>).daySetOrder;
+    delete (normalizedPayload as Partial<UpdateCycleDto>).assignmentRescheduleScope;
+    delete (normalizedPayload as Partial<UpdateCycleDto>).assignmentGapMode;
+    delete (normalizedPayload as Partial<UpdateCycleDto>).assignmentEffectiveDateLocal;
 
     const daySetSelection = await this.resolveDaySetSelection(
       dto,
@@ -104,7 +174,9 @@ export class CycleService {
     }
 
     const daySetById = new Map(daySets.map((daySet) => [daySet.id, daySet]));
-    return daySetIds.map((id) => daySetById.get(id)).filter((daySet): daySet is DaySet => !!daySet);
+    return daySetIds
+      .map((id) => daySetById.get(id))
+      .filter((daySet): daySet is DaySet => !!daySet);
   }
 
   private resolveDurationDaysFromPayload(
@@ -120,37 +192,6 @@ export class CycleService {
     }
 
     throw new BadRequestException('durationDays must be an integer >= 1');
-  }
-
-  private resolveDurationCount(
-    dto: CreateCycleDto | UpdateCycleDto,
-    durationDays: number,
-    existingCycle?: Cycle,
-  ): number {
-    if (this.hasOwn(dto, 'durationCount')) {
-      return this.parseNonNegativeInt(dto.durationCount, 'durationCount');
-    }
-
-    if (existingCycle) {
-      return existingCycle.durationCount;
-    }
-
-    return durationDays;
-  }
-
-  private resolveDurationType(
-    dto: CreateCycleDto | UpdateCycleDto,
-    existingCycle?: Cycle,
-  ): CycleDurationType {
-    if (this.hasOwn(dto, 'durationType')) {
-      return this.parseDurationType(dto.durationType);
-    }
-
-    if (existingCycle) {
-      return existingCycle.durationType;
-    }
-
-    return CycleDurationType.JOUR;
   }
 
   private async resolveDaySetSelection(
@@ -220,25 +261,6 @@ export class CycleService {
     return parsed;
   }
 
-  private parseNonNegativeInt(value: unknown, field: string): number {
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed < 0) {
-      throw new BadRequestException(`${field} must be an integer >= 0`);
-    }
-
-    return parsed;
-  }
-
-  private parseDurationType(value: unknown): CycleDurationType {
-    if (!Object.values(CycleDurationType).includes(value as CycleDurationType)) {
-      throw new BadRequestException(
-        `durationType must be one of ${Object.values(CycleDurationType).join(', ')}`,
-      );
-    }
-
-    return value as CycleDurationType;
-  }
-
   private parseDaySetIdList(value: unknown, field: 'daySetIds' | 'daySetOrder'): number[] {
     if (!Array.isArray(value)) {
       throw new BadRequestException(`${field} must be an array of integers`);
@@ -286,23 +308,173 @@ export class CycleService {
     return normalizeDaySetTimeline(parsedOrder, durationDays);
   }
 
-  private normalizeCycle(cycle: Cycle): Cycle {
-    const durationDays = resolveCycleDurationDays(cycle);
-    const daySetOrder = resolveCycleDaySetTimeline({
-      daySetOrder: cycle.daySetOrder,
-      daySets: cycle.daySets ?? [],
-      durationDays,
-      durationCount: cycle.durationCount,
-      durationType: cycle.durationType,
-    });
-    const orderedDaySets = getOrderedCycleDaySets(cycle.daySets ?? [], daySetOrder);
+  private resolveRescheduleOptions(dto: UpdateCycleDto): CycleAssignmentRescheduleOptions {
+    const scope =
+      dto.assignmentRescheduleScope ?? CycleAssignmentRescheduleScope.FUTURE;
+    const gapMode = dto.assignmentGapMode ?? CycleAssignmentGapMode.PRESERVE;
+    const effectiveDateLocal =
+      scope === CycleAssignmentRescheduleScope.ALL
+        ? this.resolveTodayDateLocal()
+        : this.validateDateLocal(
+            dto.assignmentEffectiveDateLocal ?? this.resolveTodayDateLocal(),
+            'assignmentEffectiveDateLocal',
+          );
 
     return {
-      ...cycle,
-      durationDays,
+      scope,
+      gapMode,
+      effectiveDateLocal,
+    };
+  }
+
+  private async rescheduleAssignmentsForDurationChange(
+    manager: EntityManager,
+    cycleId: number,
+    options: CycleAssignmentRescheduleOptions,
+  ): Promise<void> {
+    const anchorAssignment = await this.findAnchorAssignment(manager, cycleId, options);
+    if (!anchorAssignment) {
+      return;
+    }
+
+    const assignments = await manager
+      .getRepository(CycleAssignment)
+      .createQueryBuilder('assignment')
+      .innerJoinAndSelect('assignment.cycle', 'cycle')
+      .where('assignment.startDateLocal >= :startDateLocal', {
+        startDateLocal: anchorAssignment.startDateLocal,
+      })
+      .orderBy('assignment.startDateLocal', 'ASC')
+      .addOrderBy('assignment.id', 'ASC')
+      .setLock('pessimistic_write', undefined, ['assignment'])
+      .getMany();
+
+    const modifiedAssignments = this.recomputeAssignmentTimeline(
+      assignments,
+      anchorAssignment.id,
+      options.gapMode,
+    );
+
+    if (modifiedAssignments.length > 0) {
+      await manager.getRepository(CycleAssignment).save(modifiedAssignments);
+    }
+  }
+
+  private async findAnchorAssignment(
+    manager: EntityManager,
+    cycleId: number,
+    options: CycleAssignmentRescheduleOptions,
+  ): Promise<CycleAssignment | null> {
+    const assignments = await manager
+      .getRepository(CycleAssignment)
+      .createQueryBuilder('assignment')
+      .innerJoinAndSelect('assignment.cycle', 'cycle')
+      .where('cycle.id = :cycleId', { cycleId })
+      .orderBy('assignment.startDateLocal', 'ASC')
+      .addOrderBy('assignment.id', 'ASC')
+      .setLock('pessimistic_write', undefined, ['assignment'])
+      .getMany();
+
+    if (assignments.length === 0) {
+      return null;
+    }
+
+    if (options.scope === CycleAssignmentRescheduleScope.ALL) {
+      return assignments[0];
+    }
+
+    return (
+      assignments.find(
+        (assignment) => assignment.endDateLocal >= options.effectiveDateLocal,
+      ) ?? null
+    );
+  }
+
+  private recomputeAssignmentTimeline(
+    assignments: CycleAssignment[],
+    anchorAssignmentId: number,
+    gapMode: CycleAssignmentGapMode,
+  ): CycleAssignment[] {
+    const anchorIndex = assignments.findIndex((assignment) => assignment.id === anchorAssignmentId);
+    if (anchorIndex === -1) {
+      return [];
+    }
+
+    const modifiedAssignments: CycleAssignment[] = [];
+    let previousEndDateLocal: string | null = null;
+
+    assignments.slice(anchorIndex).forEach((assignment) => {
+      const durationDays = resolveCycleDurationDays(assignment.cycle);
+      const nextStartDateLocal =
+        previousEndDateLocal === null
+          ? assignment.startDateLocal
+          : this.resolveNextAssignmentStartDateLocal(
+              assignment.startDateLocal,
+              previousEndDateLocal,
+              gapMode,
+            );
+      const nextEndDateLocal = computeCycleEndDateLocal(nextStartDateLocal, durationDays);
+
+      if (
+        assignment.startDateLocal !== nextStartDateLocal ||
+        assignment.endDateLocal !== nextEndDateLocal
+      ) {
+        assignment.startDateLocal = nextStartDateLocal;
+        assignment.endDateLocal = nextEndDateLocal;
+        modifiedAssignments.push(assignment);
+      }
+
+      previousEndDateLocal = nextEndDateLocal;
+    });
+
+    return modifiedAssignments;
+  }
+
+  private resolveNextAssignmentStartDateLocal(
+    currentStartDateLocal: string,
+    previousEndDateLocal: string,
+    gapMode: CycleAssignmentGapMode,
+  ): string {
+    const minimumStartDateLocal = addDaysToDateLocal(previousEndDateLocal, 1);
+
+    if (gapMode === CycleAssignmentGapMode.COMPACT) {
+      return minimumStartDateLocal;
+    }
+
+    return currentStartDateLocal < minimumStartDateLocal
+      ? minimumStartDateLocal
+      : currentStartDateLocal;
+  }
+
+  private normalizeCycle(cycle: Cycle): Cycle {
+    const normalizedCycle = normalizeCycleDurationFields(cycle);
+    const daySetOrder = resolveCycleDaySetTimeline({
+      daySetOrder: normalizedCycle.daySetOrder,
+      daySets: normalizedCycle.daySets ?? [],
+      durationDays: normalizedCycle.durationDays,
+      durationCount: normalizedCycle.durationCount,
+      durationType: normalizedCycle.durationType,
+    });
+    const orderedDaySets = getOrderedCycleDaySets(normalizedCycle.daySets ?? [], daySetOrder);
+
+    return {
+      ...normalizedCycle,
       daySetOrder,
       daySets: orderedDaySets,
     };
+  }
+
+  private validateDateLocal(value: string, field: string): string {
+    const dt = DateTime.fromISO(value);
+    if (!dt.isValid || value.length !== 10) {
+      throw new BadRequestException(`${field} must be a local date in YYYY-MM-DD format`);
+    }
+
+    return dt.toFormat('yyyy-LL-dd');
+  }
+
+  private resolveTodayDateLocal(): string {
+    return DateTime.now().toFormat('yyyy-LL-dd');
   }
 
   private areNumberArraysEqual(left: number[], right: number[]): boolean {

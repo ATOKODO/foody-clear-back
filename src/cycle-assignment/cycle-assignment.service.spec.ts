@@ -54,7 +54,19 @@ describe('CycleAssignmentService', () => {
   });
 
   it('returns assignments intersecting an inclusive date range', async () => {
-    const expected = [{ id: 1 }] as CycleAssignment[];
+    const expected = [
+      {
+        id: 1,
+        cycle: {
+          id: 11,
+          title: 'Cycle planning',
+          color: CycleColor.BLUE,
+          durationDays: 14,
+          durationCount: 99,
+          durationType: CycleDurationType.JOUR,
+        },
+      },
+    ] as CycleAssignment[];
     const qb = {
       leftJoinAndSelect: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
@@ -77,7 +89,16 @@ describe('CycleAssignmentService', () => {
     });
     expect(qb.orderBy).toHaveBeenCalledWith('assignment.startDateLocal', 'ASC');
     expect(qb.addOrderBy).toHaveBeenCalledWith('assignment.id', 'ASC');
-    expect(result).toBe(expected);
+    expect(result).toEqual([
+      expect.objectContaining({
+        id: 1,
+        cycle: expect.objectContaining({
+          durationDays: 14,
+          durationCount: 2,
+          durationType: CycleDurationType.SEMAINE,
+        }),
+      }),
+    ]);
   });
 
   it('throws when the range is invalid', async () => {
@@ -123,6 +144,8 @@ describe('CycleAssignmentService', () => {
       endDateLocal: '2026-04-08',
     });
     expect(result.endDateLocal).toBe('2026-04-08');
+    expect(result.cycle.durationCount).toBe(1);
+    expect(result.cycle.durationType).toBe(CycleDurationType.MOIS);
   });
 
   it('uses legacy duration fallback when durationDays is missing', async () => {

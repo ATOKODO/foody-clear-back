@@ -4,9 +4,10 @@ import { CycleController } from './cycle.controller';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Cycle } from './entities/cycle.entity';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
+import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Cycle, DaySet])],
+  imports: [TypeOrmModule.forFeature([Cycle, DaySet, CycleAssignment])],
   controllers: [CycleController],
   providers: [CycleService],
 })

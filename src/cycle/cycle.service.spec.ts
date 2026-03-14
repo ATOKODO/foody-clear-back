@@ -1,9 +1,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { BadRequestException } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { CycleService } from './cycle.service';
 import { Cycle, CycleColor, CycleDurationType } from './entities/cycle.entity';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
+import {
+  CycleAssignmentGapMode,
+  CycleAssignmentRescheduleScope,
+} from './dto/update-cycle.dto';
+import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
 
 describe('CycleService', () => {
   let service: CycleService;
@@ -16,6 +22,20 @@ describe('CycleService', () => {
   };
   let daySetRepo: {
     findBy: jest.Mock;
+  };
+  let dataSource: {
+    transaction: jest.Mock;
+  };
+  let transactionCycleRepo: {
+    findOne: jest.Mock;
+    save: jest.Mock;
+  };
+  let transactionAssignmentRepo: {
+    createQueryBuilder: jest.Mock;
+    save: jest.Mock;
+  };
+  let transactionManager: {
+    getRepository: jest.Mock;
   };
 
   beforeEach(async () => {
@@ -31,9 +51,43 @@ describe('CycleService', () => {
       findBy: jest.fn(),
     };
 
+    transactionCycleRepo = {
+      findOne: jest.fn(),
+      save: jest.fn(),
+    };
+
+    transactionAssignmentRepo = {
+      createQueryBuilder: jest.fn(),
+      save: jest.fn(),
+    };
+
+    transactionManager = {
+      getRepository: jest.fn((entity: unknown) => {
+        if (entity === Cycle) {
+          return transactionCycleRepo;
+        }
+
+        if (entity === CycleAssignment) {
+          return transactionAssignmentRepo;
+        }
+
+        throw new Error('Unexpected repository request');
+      }),
+    };
+
+    dataSource = {
+      transaction: jest.fn((callback: (manager: typeof transactionManager) => unknown) =>
+        callback(transactionManager),
+      ),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         CycleService,
+        {
+          provide: DataSource,
+          useValue: dataSource,
+        },
         {
           provide: getRepositoryToken(Cycle),
           useValue: cycleRepo,
@@ -52,7 +106,7 @@ describe('CycleService', () => {
     expect(service).toBeDefined();
   });
 
-  it('creates a cycle with a full daySetOrder timeline', async () => {
+  it('creates a cycle with a full daySetOrder timeline and canonical duration fields', async () => {
     const dto = {
       title: 'Cycle 7 jours',
       color: CycleColor.BLUE,
@@ -66,8 +120,8 @@ describe('CycleService', () => {
     const savedCycle = {
       id: 5,
       ...dto,
-      durationCount: 7,
-      durationType: CycleDurationType.JOUR,
+      durationCount: 1,
+      durationType: CycleDurationType.SEMAINE,
       daySets: [orderedDaySets[1], orderedDaySets[0]],
     } as Cycle;
 
@@ -79,11 +133,13 @@ describe('CycleService', () => {
 
     expect(cycleRepo.create).toHaveBeenCalledWith({
       ...dto,
-      durationCount: 7,
-      durationType: CycleDurationType.JOUR,
+      durationCount: 1,
+      durationType: CycleDurationType.SEMAINE,
       daySets: [orderedDaySets[1], orderedDaySets[0]],
     });
     expect(result.durationDays).toBe(7);
+    expect(result.durationCount).toBe(1);
+    expect(result.durationType).toBe(CycleDurationType.SEMAINE);
     expect(result.daySetOrder).toEqual([0, 3, 0, 1, 0, 0, 0]);
     expect(result.daySets.map((daySet) => daySet.id)).toEqual([3, 1]);
   });
@@ -189,13 +245,13 @@ describe('CycleService', () => {
   });
 
   it('rejects shrinking a cycle when day sets would remain beyond durationDays', async () => {
-    cycleRepo.findOne.mockResolvedValue({
+    transactionCycleRepo.findOne.mockResolvedValue({
       id: 12,
       title: 'Cycle long',
       color: CycleColor.PURPLE,
       durationDays: 7,
-      durationCount: 7,
-      durationType: CycleDurationType.JOUR,
+      durationCount: 1,
+      durationType: CycleDurationType.SEMAINE,
       daySetOrder: [0, 0, 0, 0, 0, 0, 4],
       daySets: [{ id: 4, title: 'Jour 4' }],
       nutritionValues: [],
@@ -209,6 +265,165 @@ describe('CycleService', () => {
     ).rejects.toThrow(
       new BadRequestException('daySetOrder cannot place day sets beyond durationDays'),
     );
+  });
+
+  it('reschedules future assignments in preserve mode when a cycle gets longer', async () => {
+    const existingCycle = {
+      id: 21,
+      title: 'Cycle A',
+      color: CycleColor.BLUE,
+      durationDays: 7,
+      durationCount: 1,
+      durationType: CycleDurationType.SEMAINE,
+      daySetOrder: [0, 0, 0, 0, 0, 0, 0],
+      daySets: [],
+      nutritionValues: [],
+      assignments: [],
+    } as Cycle;
+    const savedCycle = {
+      ...existingCycle,
+      durationDays: 10,
+      durationCount: 10,
+      durationType: CycleDurationType.JOUR,
+    } as Cycle;
+    const sameCycleAssignments = [
+      createAssignment({
+        id: 1,
+        cycle: existingCycle,
+        startDateLocal: '2026-03-01',
+        endDateLocal: '2026-03-07',
+      }),
+      createAssignment({
+        id: 2,
+        cycle: existingCycle,
+        startDateLocal: '2026-03-10',
+        endDateLocal: '2026-03-16',
+      }),
+    ];
+    const futureAssignments = [
+      createAssignment({
+        id: 2,
+        cycle: savedCycle,
+        startDateLocal: '2026-03-10',
+        endDateLocal: '2026-03-16',
+      }),
+      createAssignment({
+        id: 3,
+        cycle: createCycle({ id: 31, durationDays: 4 }),
+        startDateLocal: '2026-03-17',
+        endDateLocal: '2026-03-20',
+      }),
+      createAssignment({
+        id: 4,
+        cycle: createCycle({ id: 32, durationDays: 7 }),
+        startDateLocal: '2026-03-21',
+        endDateLocal: '2026-03-27',
+      }),
+    ];
+
+    transactionCycleRepo.findOne.mockResolvedValue(existingCycle);
+    transactionCycleRepo.save.mockResolvedValue(savedCycle);
+    transactionAssignmentRepo.createQueryBuilder
+      .mockReturnValueOnce(createAssignmentQueryBuilder(sameCycleAssignments))
+      .mockReturnValueOnce(createAssignmentQueryBuilder(futureAssignments));
+
+    await service.update(21, {
+      durationDays: 10,
+      assignmentRescheduleScope: CycleAssignmentRescheduleScope.FUTURE,
+      assignmentGapMode: CycleAssignmentGapMode.PRESERVE,
+      assignmentEffectiveDateLocal: '2026-03-14',
+    });
+
+    expect(transactionAssignmentRepo.save).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 2,
+        startDateLocal: '2026-03-10',
+        endDateLocal: '2026-03-19',
+      }),
+      expect.objectContaining({
+        id: 3,
+        startDateLocal: '2026-03-20',
+        endDateLocal: '2026-03-23',
+      }),
+      expect.objectContaining({
+        id: 4,
+        startDateLocal: '2026-03-24',
+        endDateLocal: '2026-03-30',
+      }),
+    ]);
+  });
+
+  it('compacts the rest of the timeline when a cycle gets shorter in all mode', async () => {
+    const existingCycle = createCycle({
+      id: 51,
+      durationDays: 10,
+      durationCount: 10,
+      durationType: CycleDurationType.JOUR,
+    });
+    const savedCycle = createCycle({
+      id: 51,
+      durationDays: 7,
+      durationCount: 1,
+      durationType: CycleDurationType.SEMAINE,
+    });
+    const sameCycleAssignments = [
+      createAssignment({
+        id: 11,
+        cycle: existingCycle,
+        startDateLocal: '2026-03-01',
+        endDateLocal: '2026-03-10',
+      }),
+    ];
+    const futureAssignments = [
+      createAssignment({
+        id: 11,
+        cycle: savedCycle,
+        startDateLocal: '2026-03-01',
+        endDateLocal: '2026-03-10',
+      }),
+      createAssignment({
+        id: 12,
+        cycle: createCycle({ id: 61, durationDays: 3 }),
+        startDateLocal: '2026-03-15',
+        endDateLocal: '2026-03-17',
+      }),
+      createAssignment({
+        id: 13,
+        cycle: createCycle({ id: 62, durationDays: 5 }),
+        startDateLocal: '2026-03-25',
+        endDateLocal: '2026-03-29',
+      }),
+    ];
+
+    transactionCycleRepo.findOne.mockResolvedValue(existingCycle);
+    transactionCycleRepo.save.mockResolvedValue(savedCycle);
+    transactionAssignmentRepo.createQueryBuilder
+      .mockReturnValueOnce(createAssignmentQueryBuilder(sameCycleAssignments))
+      .mockReturnValueOnce(createAssignmentQueryBuilder(futureAssignments));
+
+    await service.update(51, {
+      durationDays: 7,
+      assignmentRescheduleScope: CycleAssignmentRescheduleScope.ALL,
+      assignmentGapMode: CycleAssignmentGapMode.COMPACT,
+    });
+
+    expect(transactionAssignmentRepo.save).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 11,
+        startDateLocal: '2026-03-01',
+        endDateLocal: '2026-03-07',
+      }),
+      expect.objectContaining({
+        id: 12,
+        startDateLocal: '2026-03-08',
+        endDateLocal: '2026-03-10',
+      }),
+      expect.objectContaining({
+        id: 13,
+        startDateLocal: '2026-03-11',
+        endDateLocal: '2026-03-15',
+      }),
+    ]);
   });
 
   it('returns durationDays and ordered daySetOrder on findAll with legacy fallback', async () => {
@@ -233,7 +448,46 @@ describe('CycleService', () => {
     const [result] = await service.findAll();
 
     expect(result.durationDays).toBe(14);
+    expect(result.durationCount).toBe(2);
+    expect(result.durationType).toBe(CycleDurationType.SEMAINE);
     expect(result.daySetOrder).toEqual([9, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(result.daySets.map((daySet) => daySet.id)).toEqual([9, 3]);
   });
+
+  function createAssignmentQueryBuilder(assignments: CycleAssignment[]) {
+    return {
+      innerJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(assignments),
+    };
+  }
+
+  function createCycle(overrides: Partial<Cycle> = {}): Cycle {
+    return {
+      id: overrides.id ?? 1,
+      title: overrides.title ?? 'Cycle',
+      color: overrides.color ?? CycleColor.BLUE,
+      durationDays: overrides.durationDays ?? 7,
+      durationCount: overrides.durationCount ?? 1,
+      durationType: overrides.durationType ?? CycleDurationType.SEMAINE,
+      daySetOrder: overrides.daySetOrder ?? [0, 0, 0, 0, 0, 0, 0],
+      daySets: overrides.daySets ?? [],
+      nutritionValues: overrides.nutritionValues ?? [],
+      assignments: overrides.assignments ?? [],
+    } as Cycle;
+  }
+
+  function createAssignment(
+    overrides: Partial<CycleAssignment> & { cycle: Cycle },
+  ): CycleAssignment {
+    return {
+      id: overrides.id ?? 1,
+      cycle: overrides.cycle,
+      startDateLocal: overrides.startDateLocal ?? '2026-03-01',
+      endDateLocal: overrides.endDateLocal ?? '2026-03-07',
+    } as CycleAssignment;
+  }
 });
