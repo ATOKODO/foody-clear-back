@@ -52,12 +52,12 @@ describe('CycleService', () => {
     expect(service).toBeDefined();
   });
 
-  it('creates a cycle with durationDays and daySetOrder', async () => {
+  it('creates a cycle with a full daySetOrder timeline', async () => {
     const dto = {
-      title: 'Cycle 30 jours',
+      title: 'Cycle 7 jours',
       color: CycleColor.BLUE,
-      durationDays: 30,
-      daySetOrder: [3, 1],
+      durationDays: 7,
+      daySetOrder: [0, 3, 0, 1, 0, 0, 0],
     };
     const orderedDaySets = [
       { id: 1, title: 'Jour 1' },
@@ -66,7 +66,7 @@ describe('CycleService', () => {
     const savedCycle = {
       id: 5,
       ...dto,
-      durationCount: 30,
+      durationCount: 7,
       durationType: CycleDurationType.JOUR,
       daySets: [orderedDaySets[1], orderedDaySets[0]],
     } as Cycle;
@@ -79,12 +79,12 @@ describe('CycleService', () => {
 
     expect(cycleRepo.create).toHaveBeenCalledWith({
       ...dto,
-      durationCount: 30,
+      durationCount: 7,
       durationType: CycleDurationType.JOUR,
       daySets: [orderedDaySets[1], orderedDaySets[0]],
     });
-    expect(result.durationDays).toBe(30);
-    expect(result.daySetOrder).toEqual([3, 1]);
+    expect(result.durationDays).toBe(7);
+    expect(result.daySetOrder).toEqual([0, 3, 0, 1, 0, 0, 0]);
     expect(result.daySets.map((daySet) => daySet.id)).toEqual([3, 1]);
   });
 
@@ -103,8 +103,8 @@ describe('CycleService', () => {
       service.create({
         title: 'Cycle invalide',
         color: CycleColor.RED,
-        durationDays: 3,
-        daySetOrder: [1, 1],
+        durationDays: 4,
+        daySetOrder: [0, 1, 0, 1],
       } as Partial<Cycle> as never),
     ).rejects.toThrow(
       new BadRequestException('daySetOrder contains duplicate day set ids'),
@@ -118,8 +118,8 @@ describe('CycleService', () => {
       service.create({
         title: 'Cycle invalide',
         color: CycleColor.RED,
-        durationDays: 3,
-        daySetOrder: [1, 2],
+        durationDays: 4,
+        daySetOrder: [0, 1, 0, 2],
       } as Partial<Cycle> as never),
     ).rejects.toThrow(new BadRequestException('daySetOrder contains unknown day set ids'));
   });
@@ -151,7 +151,7 @@ describe('CycleService', () => {
       durationDays: 5,
       durationCount: 5,
       durationType: CycleDurationType.JOUR,
-      daySetOrder: [2, 4],
+      daySetOrder: [2, 4, 0, 0, 0],
       daySets: orderedDaySets,
     } as Cycle);
 
@@ -169,9 +169,9 @@ describe('CycleService', () => {
       durationCount: 5,
       durationType: CycleDurationType.JOUR,
       daySets: orderedDaySets,
-      daySetOrder: [2, 4],
+      daySetOrder: [2, 4, 0, 0, 0],
     });
-    expect(result.daySetOrder).toEqual([2, 4]);
+    expect(result.daySetOrder).toEqual([2, 4, 0, 0, 0]);
   });
 
   it('rejects mismatched daySetIds and daySetOrder when both are provided', async () => {
@@ -181,10 +181,33 @@ describe('CycleService', () => {
         color: CycleColor.ORANGE,
         durationDays: 5,
         daySetIds: [1, 2],
-        daySetOrder: [2, 1],
+        daySetOrder: [0, 2, 0, 1, 0],
       }),
     ).rejects.toThrow(
       new BadRequestException('daySetIds must match daySetOrder when both are provided'),
+    );
+  });
+
+  it('rejects shrinking a cycle when day sets would remain beyond durationDays', async () => {
+    cycleRepo.findOne.mockResolvedValue({
+      id: 12,
+      title: 'Cycle long',
+      color: CycleColor.PURPLE,
+      durationDays: 7,
+      durationCount: 7,
+      durationType: CycleDurationType.JOUR,
+      daySetOrder: [0, 0, 0, 0, 0, 0, 4],
+      daySets: [{ id: 4, title: 'Jour 4' }],
+      nutritionValues: [],
+      assignments: [],
+    } as unknown as Cycle);
+
+    await expect(
+      service.update(12, {
+        durationDays: 5,
+      }),
+    ).rejects.toThrow(
+      new BadRequestException('daySetOrder cannot place day sets beyond durationDays'),
     );
   });
 
@@ -210,7 +233,7 @@ describe('CycleService', () => {
     const [result] = await service.findAll();
 
     expect(result.durationDays).toBe(14);
-    expect(result.daySetOrder).toEqual([9, 3]);
+    expect(result.daySetOrder).toEqual([9, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(result.daySets.map((daySet) => daySet.id)).toEqual([9, 3]);
   });
 });

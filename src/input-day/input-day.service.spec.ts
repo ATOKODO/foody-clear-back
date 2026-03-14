@@ -123,7 +123,7 @@ describe('InputDayService', () => {
     );
   });
 
-  it('should not wrap day sets when the cycle has fewer day sets than days', async () => {
+  it('should return no active day set when the timeline slot is the cycle default', async () => {
     const assignmentQuery = createAssignmentQueryBuilder({
       id: 1,
       startDateLocal: '2026-03-01',
@@ -134,7 +134,7 @@ describe('InputDayService', () => {
           nutritionValue(NutritionKey.CARBOHYDRATE, 120),
           nutritionValue(NutritionKey.FAT, 60),
         ],
-        daySetOrder: [2, 1],
+        daySetOrder: [0, 2, 0, 1, 0, 0, 0],
         daySets: [
           {
             id: 1,
@@ -159,11 +159,59 @@ describe('InputDayService', () => {
       { createQueryBuilder: jest.fn().mockReturnValue(assignmentQuery) } as never,
     );
 
+    const context = await (service as any).getDayContext('2026-03-03');
+
+    expect(context.dayIndex).toBe(2);
+    expect(context.daySet).toBeNull();
+    expect(context.slots).toEqual([]);
+    expect(context.cycleTargets).toEqual({
+      proteins: 180,
+      carbs: 120,
+      lipids: 60,
+    });
+  });
+
+  it('should resolve the active day set from the mixed timeline', async () => {
+    const assignmentQuery = createAssignmentQueryBuilder({
+      id: 2,
+      startDateLocal: '2026-03-01',
+      endDateLocal: '2026-03-07',
+      cycle: {
+        nutritionValues: [
+          nutritionValue(NutritionKey.PROTEIN, 180),
+          nutritionValue(NutritionKey.CARBOHYDRATE, 120),
+          nutritionValue(NutritionKey.FAT, 60),
+        ],
+        daySetOrder: [0, 2, 0, 1, 0, 0, 0],
+        daySets: [
+          {
+            id: 1,
+            title: 'Repos',
+            nutritionValues: [nutritionValue(NutritionKey.PROTEIN, 140)],
+            slots: [],
+          },
+          {
+            id: 2,
+            title: 'Training',
+            nutritionValues: [nutritionValue(NutritionKey.PROTEIN, 190)],
+            slots: [],
+          },
+        ],
+      },
+    });
+
+    service = new InputDayService(
+      {} as never,
+      {} as never,
+      { createQueryBuilder: jest.fn() } as never,
+      { createQueryBuilder: jest.fn().mockReturnValue(assignmentQuery) } as never,
+    );
+
     const context = await (service as any).getDayContext('2026-03-04');
 
     expect(context.dayIndex).toBe(3);
-    expect(context.daySet).toBeNull();
-    expect(context.slots).toEqual([]);
+    expect(context.daySet).not.toBeNull();
+    expect(context.daySet?.id).toBe(1);
     expect(context.cycleTargets).toEqual({
       proteins: 180,
       carbs: 120,

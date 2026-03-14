@@ -6,6 +6,13 @@ import { In, Repository } from 'typeorm';
 import { Cycle, CycleDurationType } from './entities/cycle.entity';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
 import { resolveCycleDurationDays } from './cycle-duration.util';
+import {
+  extractAssignedDaySetIds,
+  getOrderedCycleDaySets,
+  hasAssignedDaySetsBeyondDuration,
+  normalizeDaySetTimeline,
+  resolveCycleDaySetTimeline,
+} from './cycle-day-set-order.util';
 
 @Injectable()
 export class CycleService {
@@ -150,46 +157,53 @@ export class CycleService {
     dto: CreateCycleDto | UpdateCycleDto,
     durationDays: number,
     existingCycle?: Cycle,
-  ): Promise<{ daySets: DaySet[]; daySetOrder: number[] } | null> {
+  ): Promise<{ daySets: DaySet[]; daySetOrder: number[] }> {
     const hasDaySetOrder = this.hasOwn(dto, 'daySetOrder');
     const hasDaySetIds = this.hasOwn(dto, 'daySetIds');
 
     if (!hasDaySetOrder && !hasDaySetIds) {
       if (!existingCycle) {
-        return { daySets: [], daySetOrder: [] };
+        return {
+          daySets: [],
+          daySetOrder: normalizeDaySetTimeline([], durationDays),
+        };
       }
 
-      if (this.resolveDaySetOrder(existingCycle).length > durationDays) {
-        throw new BadRequestException('daySetOrder length cannot exceed durationDays');
+      const existingDaySetOrder =
+        Array.isArray(existingCycle.daySetOrder) && existingCycle.daySetOrder.length > 0
+          ? existingCycle.daySetOrder
+          : (existingCycle.daySets ?? []).map((daySet) => daySet.id);
+
+      if (hasAssignedDaySetsBeyondDuration(existingDaySetOrder, durationDays)) {
+        throw new BadRequestException('daySetOrder cannot place day sets beyond durationDays');
       }
 
-      return null;
+      const daySetOrder = normalizeDaySetTimeline(existingDaySetOrder, durationDays);
+
+      return {
+        daySets: getOrderedCycleDaySets(existingCycle.daySets ?? [], daySetOrder),
+        daySetOrder,
+      };
     }
 
     const parsedDaySetOrder = hasDaySetOrder
-      ? this.parseDaySetIdList(dto.daySetOrder, 'daySetOrder')
+      ? this.parseDaySetOrder(dto.daySetOrder, durationDays)
       : null;
     const parsedDaySetIds = hasDaySetIds
       ? this.parseDaySetIdList(dto.daySetIds, 'daySetIds')
       : null;
 
-    if (
-      parsedDaySetOrder &&
-      parsedDaySetIds &&
-      !this.areNumberArraysEqual(parsedDaySetOrder, parsedDaySetIds)
-    ) {
+    const effectiveDaySetOrder =
+      parsedDaySetOrder ?? normalizeDaySetTimeline(parsedDaySetIds ?? [], durationDays);
+    const assignedDaySetIds = extractAssignedDaySetIds(effectiveDaySetOrder);
+
+    if (parsedDaySetIds && !this.areNumberArraysEqual(parsedDaySetIds, assignedDaySetIds)) {
       throw new BadRequestException(
         'daySetIds must match daySetOrder when both are provided',
       );
     }
 
-    const effectiveDaySetOrder = parsedDaySetOrder ?? parsedDaySetIds ?? [];
-
-    if (effectiveDaySetOrder.length > durationDays) {
-      throw new BadRequestException('daySetOrder length cannot exceed durationDays');
-    }
-
-    const daySets = await this.getDaySetsByIdsOrFail(effectiveDaySetOrder);
+    const daySets = await this.getDaySetsByIdsOrFail(assignedDaySetIds);
 
     return {
       daySets,
@@ -246,46 +260,49 @@ export class CycleService {
     return parsedIds;
   }
 
+  private parseDaySetOrder(value: unknown, durationDays: number): number[] {
+    if (!Array.isArray(value)) {
+      throw new BadRequestException('daySetOrder must be an array of integers');
+    }
+
+    const parsedOrder = value.map((item) => {
+      const parsed = Number(item);
+      if (!Number.isInteger(parsed) || parsed < 0) {
+        throw new BadRequestException('daySetOrder must be an array of integers');
+      }
+
+      return parsed;
+    });
+
+    if (parsedOrder.length > durationDays) {
+      throw new BadRequestException('daySetOrder length cannot exceed durationDays');
+    }
+
+    const assignedIds = parsedOrder.filter((id) => id > 0);
+    if (new Set(assignedIds).size !== assignedIds.length) {
+      throw new BadRequestException('daySetOrder contains duplicate day set ids');
+    }
+
+    return normalizeDaySetTimeline(parsedOrder, durationDays);
+  }
+
   private normalizeCycle(cycle: Cycle): Cycle {
-    const orderedDaySets = this.getOrderedCycleDaySets(
-      cycle.daySets ?? [],
-      this.resolveDaySetOrder(cycle),
-    );
+    const durationDays = resolveCycleDurationDays(cycle);
+    const daySetOrder = resolveCycleDaySetTimeline({
+      daySetOrder: cycle.daySetOrder,
+      daySets: cycle.daySets ?? [],
+      durationDays,
+      durationCount: cycle.durationCount,
+      durationType: cycle.durationType,
+    });
+    const orderedDaySets = getOrderedCycleDaySets(cycle.daySets ?? [], daySetOrder);
 
     return {
       ...cycle,
-      durationDays: resolveCycleDurationDays(cycle),
-      daySetOrder: orderedDaySets.map((daySet) => daySet.id),
+      durationDays,
+      daySetOrder,
       daySets: orderedDaySets,
     };
-  }
-
-  private resolveDaySetOrder(cycle: Cycle): number[] {
-    if (Array.isArray(cycle.daySetOrder) && cycle.daySetOrder.length > 0) {
-      return cycle.daySetOrder;
-    }
-
-    return (cycle.daySets ?? []).map((daySet) => daySet.id);
-  }
-
-  private getOrderedCycleDaySets(daySets: DaySet[], daySetOrder: number[]): DaySet[] {
-    const byId = new Map(daySets.map((daySet) => [daySet.id, daySet]));
-    const ordered: DaySet[] = [];
-    const seen = new Set<number>();
-
-    daySetOrder.forEach((id) => {
-      const daySet = byId.get(id);
-      if (daySet && !seen.has(id)) {
-        ordered.push(daySet);
-        seen.add(id);
-      }
-    });
-
-    daySets
-      .filter((daySet) => !seen.has(daySet.id))
-      .forEach((daySet) => ordered.push(daySet));
-
-    return ordered;
   }
 
   private areNumberArraysEqual(left: number[], right: number[]): boolean {

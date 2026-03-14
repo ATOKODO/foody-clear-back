@@ -24,6 +24,10 @@ import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-inp
 import { Inventory } from 'src/inventory/entities/inventory.entity';
 import { InventoryProduct } from 'src/inventory/entities/inventory-product.entity';
 import {
+  CYCLE_DEFAULT_DAY_SET_ID,
+  resolveCycleDaySetTimeline,
+} from 'src/cycle/cycle-day-set-order.util';
+import {
   clampNearZero,
   computeQtyNormalized as computeProductQtyNormalized,
   hasEnoughStock,
@@ -478,11 +482,12 @@ export class InputDayService {
     }
 
     const dayIndex = this.computeDayIndex(assignment.startDateLocal, dateLocal);
-    const orderedDaySets = this.getOrderedCycleDaySets(
-      assignment.cycle.daySets,
-      assignment.cycle.daySetOrder,
-    );
-    const activeDaySet = this.resolveActiveDaySet(orderedDaySets, dayIndex);
+    const daySetTimeline = resolveCycleDaySetTimeline(assignment.cycle);
+    const activeDaySetId = dayIndex >= 0 ? daySetTimeline[dayIndex] ?? CYCLE_DEFAULT_DAY_SET_ID : CYCLE_DEFAULT_DAY_SET_ID;
+    const activeDaySet =
+      activeDaySetId > CYCLE_DEFAULT_DAY_SET_ID
+        ? assignment.cycle.daySets.find((daySet) => daySet.id === activeDaySetId) ?? null
+        : null;
     const activeDaySetSlots = activeDaySet?.slots ?? [];
 
     const slots = activeDaySet
@@ -498,14 +503,6 @@ export class InputDayService {
       slots,
       cycleTargets: this.resolveCycleTargets(assignment),
     };
-  }
-
-  private resolveActiveDaySet(orderedDaySets: DaySet[], dayIndex: number): DaySet | null {
-    if (dayIndex < 0 || dayIndex >= orderedDaySets.length) {
-      return null;
-    }
-
-    return orderedDaySets[dayIndex] ?? null;
   }
 
   private resolveCycleTargets(assignment: CycleAssignment | null): NutritionTotals | null {
@@ -541,30 +538,6 @@ export class InputDayService {
     }
 
     return 'none';
-  }
-
-  private getOrderedCycleDaySets(
-    daySets: DaySet[],
-    daySetOrder: number[],
-  ): DaySet[] {
-    const byId = new Map(daySets.map((daySet) => [daySet.id, daySet]));
-    const ordered: DaySet[] = [];
-    const seen = new Set<number>();
-
-    (daySetOrder ?? []).forEach((id) => {
-      const daySet = byId.get(id);
-      if (daySet && !seen.has(id)) {
-        ordered.push(daySet);
-        seen.add(id);
-      }
-    });
-
-    daySets
-      .filter((daySet) => !seen.has(daySet.id))
-      .sort((a, b) => a.id - b.id)
-      .forEach((daySet) => ordered.push(daySet));
-
-    return ordered;
   }
 
   private filterItemsByContext(items: InputDayItem[]): InputDayItem[] {

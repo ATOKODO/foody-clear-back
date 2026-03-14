@@ -1,13 +1,4 @@
-import {
-  ArrayUnique,
-  IsArray,
-  IsEnum,
-  IsInt,
-  IsOptional,
-  IsString,
-  Min,
-  ValidateNested,
-} from 'class-validator';
+import { ArrayUnique, IsArray, IsEnum, IsInt, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
 import { CycleColor, CycleDurationType } from '../entities/cycle.entity';
 import { Type } from 'class-transformer';
 import { CreateTargetNutritionValueDto } from 'src/nutrition-value/dto/create-target-nutrition-value.dto';
@@ -47,8 +38,7 @@ export class CreateCycleDto {
 
   @IsOptional()
   @IsArray()
-  @ArrayUnique()
   @IsInt({ each: true })
-  @Min(1, { each: true })
+  @Min(0, { each: true })
   daySetOrder?: number[];
 }
