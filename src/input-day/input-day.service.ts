@@ -163,6 +163,28 @@ export class InputDayService {
     };
   }
 
+  async getInputMonth(dateLocal: string, timezone = 'UTC') {
+    const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
+    const monthStart = DateTime.fromISO(normalizedDateLocal).startOf('month');
+    const daysInMonth = monthStart.daysInMonth ?? 0;
+
+    const days = await Promise.all(
+      Array.from({ length: daysInMonth }, (_, offset) =>
+        this.buildInputDayResponse(
+          monthStart.plus({ days: offset }).toFormat('yyyy-LL-dd'),
+          timezone,
+        ),
+      ),
+    );
+
+    return {
+      startDateLocal: monthStart.toFormat('yyyy-LL-dd'),
+      endDateLocal: monthStart.endOf('month').toFormat('yyyy-LL-dd'),
+      timezone,
+      days,
+    };
+  }
+
   async createItem(
     dateLocal: string,
     dto: CreateInputDayItemDto,

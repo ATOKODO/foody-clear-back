@@ -25,6 +25,11 @@ export class InputDayController {
     return this.inputDayService.getInputWeek(startDateLocal, timezone ?? 'UTC');
   }
 
+  @Get('month/:dateLocal')
+  getInputMonth(@Param('dateLocal') dateLocal: string, @Query('timezone') timezone?: string) {
+    return this.inputDayService.getInputMonth(dateLocal, timezone ?? 'UTC');
+  }
+
   @Get(':dateLocal')
   getInputDay(@Param('dateLocal') dateLocal: string, @Query('timezone') timezone?: string) {
     return this.inputDayService.getInputDay(dateLocal, timezone ?? 'UTC');

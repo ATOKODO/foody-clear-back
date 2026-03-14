@@ -50,6 +50,35 @@ describe('InputDayService', () => {
     expect(qtyNormalized).toBe(100);
   });
 
+  it('should build the full month response from the provided date and timezone', async () => {
+    const buildInputDayResponse = jest
+      .spyOn(service as any, 'buildInputDayResponse')
+      .mockImplementation(async (dateLocal: string, timezone: string) => ({
+        dateLocal,
+        timezone,
+        assignment: null,
+        daySet: null,
+        items: [],
+        totalsMacros: null,
+      }));
+
+    const response = (await service.getInputMonth('2026-02-18', 'Europe/Paris')) as {
+      startDateLocal: string;
+      endDateLocal: string;
+      timezone: string;
+      days: Array<{ dateLocal: string }>;
+    };
+
+    expect(response.startDateLocal).toBe('2026-02-01');
+    expect(response.endDateLocal).toBe('2026-02-28');
+    expect(response.timezone).toBe('Europe/Paris');
+    expect(response.days).toHaveLength(28);
+    expect(response.days[0].dateLocal).toBe('2026-02-01');
+    expect(response.days[27].dateLocal).toBe('2026-02-28');
+    expect(buildInputDayResponse).toHaveBeenNthCalledWith(1, '2026-02-01', 'Europe/Paris');
+    expect(buildInputDayResponse).toHaveBeenNthCalledWith(28, '2026-02-28', 'Europe/Paris');
+  });
+
   it('should fall back to insertedAt when occurredAt is missing', () => {
     const insertedAt = new Date('2026-03-07T08:30:00.000Z');
 
