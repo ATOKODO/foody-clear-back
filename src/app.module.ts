@@ -15,6 +15,7 @@ import { InventoryModule } from './inventory/inventory.module';
 import { CycleAssignmentModule } from './cycle-assignment/cycle-assignment.module';
 import { InputDayModule } from './input-day/input-day.module';
 import { MetaModule } from './meta/meta.module';
+import { StatisticsModule } from './statistics/statistics.module';
 
 
 @Module({
@@ -33,6 +34,7 @@ import { MetaModule } from './meta/meta.module';
     CycleAssignmentModule,
     InputDayModule,
     MetaModule,
+    StatisticsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

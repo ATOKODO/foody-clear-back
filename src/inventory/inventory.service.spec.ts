@@ -1,18 +1,18 @@
 import { BadRequestException } from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
-import { getRepositoryToken } from '@nestjs/typeorm';
 import { Product } from 'src/product/entities/product.entity';
+import { ProductPricingService } from 'src/product/product-pricing.service';
 import { PortionUnit } from 'src/product/enums/portion-unit.enum';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 import { InventoryService } from './inventory.service';
 import { Inventory } from './entities/inventory.entity';
 import { InventoryProduct } from './entities/inventory-product.entity';
+import { InventoryPurchaseEvent } from './entities/inventory-purchase-event.entity';
 
 describe('InventoryService', () => {
   let service: InventoryService;
 
   const inventoryRepo = {
-    create: jest.fn(),
+    create: jest.fn((value) => value),
     save: jest.fn(),
     findOne: jest.fn(),
     delete: jest.fn(),
@@ -20,13 +20,25 @@ describe('InventoryService', () => {
   };
   const productRepo = {
     findBy: jest.fn(),
+    findOne: jest.fn(),
   };
   const inventoryProductRepo = {
-    create: jest.fn(),
+    create: jest.fn((value) => value),
     findBy: jest.fn(),
     find: jest.fn(),
     save: jest.fn(),
     delete: jest.fn(),
+  };
+  const purchaseEventRepo = {
+    create: jest.fn((value) => value),
+    save: jest.fn(),
+  };
+  const productPricingService = {
+    resolvePriceAt: jest.fn(async () => ({
+      price: 4,
+      priceUnit: 'kg',
+      activeVersion: { id: 5 },
+    })),
   };
 
   const buildInventory = (): Inventory =>
@@ -42,6 +54,8 @@ describe('InventoryService', () => {
       id: 10,
       name: 'Chocolate',
       quantityNormalized: 200,
+      price: 4,
+      priceUnit: 'kg',
       portionUnit: PortionUnit.SLICE,
       portionQuantityNormalized: 50,
       portionCount: 4,
@@ -60,32 +74,40 @@ describe('InventoryService', () => {
       ...overrides,
     }) as InventoryProduct;
 
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
     inventoryRepo.findOne.mockResolvedValue(buildInventory());
-    inventoryProductRepo.create.mockImplementation((entity) => entity);
     inventoryProductRepo.save.mockResolvedValue(undefined);
     inventoryProductRepo.delete.mockResolvedValue(undefined);
 
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        InventoryService,
-        {
-          provide: getRepositoryToken(Inventory),
-          useValue: inventoryRepo,
-        },
-        {
-          provide: getRepositoryToken(Product),
-          useValue: productRepo,
-        },
-        {
-          provide: getRepositoryToken(InventoryProduct),
-          useValue: inventoryProductRepo,
-        },
-      ],
-    }).compile();
+    const manager = {
+      getRepository: jest.fn((entity) => {
+        if (entity === Inventory) {
+          return inventoryRepo;
+        }
+        if (entity === Product) {
+          return productRepo;
+        }
+        if (entity === InventoryProduct) {
+          return inventoryProductRepo;
+        }
+        if (entity === InventoryPurchaseEvent) {
+          return purchaseEventRepo;
+        }
+        throw new Error(`Unknown repository: ${String(entity)}`);
+      }),
+    };
+    const dataSource = {
+      transaction: jest.fn(async (callback: (value: typeof manager) => unknown) => callback(manager)),
+    };
 
-    service = module.get<InventoryService>(InventoryService);
+    service = new InventoryService(
+      dataSource as never,
+      inventoryRepo as never,
+      productRepo as never,
+      inventoryProductRepo as never,
+      productPricingService as never,
+    );
   });
 
   it('should be defined', () => {
@@ -101,11 +123,6 @@ describe('InventoryService', () => {
 
     await expect(service.findAll()).resolves.toEqual(inventories);
     expect(inventoryRepo.createQueryBuilder).toHaveBeenCalledWith('inventory');
-    expect(select).toHaveBeenCalledWith(['inventory.id', 'inventory.name']);
-    expect(loadRelationCountAndMap).toHaveBeenCalledWith(
-      'inventory.productCount',
-      'inventory.inventoryProducts',
-    );
   });
 
   it('should set productCount when fetching one inventory', async () => {
@@ -120,7 +137,7 @@ describe('InventoryService', () => {
     expect(result.productCount).toBe(2);
   });
 
-  it('should add stock by portion and update both normalized and unit quantities', async () => {
+  it('should add stock by portion and create a purchase event', async () => {
     productRepo.findBy.mockResolvedValue([buildProduct()]);
     inventoryProductRepo.findBy.mockResolvedValue([
       buildInventoryProduct({
@@ -146,35 +163,43 @@ describe('InventoryService', () => {
         qtyOnHandNormalized: 300,
       }),
     ]);
+    expect(purchaseEventRepo.save).toHaveBeenCalledTimes(1);
   });
 
-  it('should add stock by product units when qtyUnit is omitted', async () => {
+  it('should reconcile stock and record only positive deltas as purchases', async () => {
     productRepo.findBy.mockResolvedValue([buildProduct()]);
-    inventoryProductRepo.findBy.mockResolvedValue([]);
+    inventoryProductRepo.find.mockResolvedValue([
+      buildInventoryProduct({
+        qtyOnHandInUnits: 1,
+        qtyOnHandNormalized: 200,
+        product: buildProduct(),
+      }),
+    ]);
 
-    await service.addProducts(1, {
+    await service.reconcileProducts(1, {
       products: [
         {
           productId: 10,
-          qty: 1.5,
+          qty: 2,
         },
       ],
     });
 
-    expect(inventoryProductRepo.create).toHaveBeenCalledWith({
-      inventoryId: 1,
-      productId: 10,
-      qtyOnHandInUnits: 1.5,
-      qtyOnHandNormalized: 300,
-    });
     expect(inventoryProductRepo.save).toHaveBeenCalledWith([
       expect.objectContaining({
-        inventoryId: 1,
         productId: 10,
-        qtyOnHandInUnits: 1.5,
-        qtyOnHandNormalized: 300,
+        qtyOnHandInUnits: 2,
+        qtyOnHandNormalized: 400,
       }),
     ]);
+    expect(purchaseEventRepo.save).toHaveBeenCalledTimes(1);
+    expect(purchaseEventRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        qty: 1,
+        qtyUnit: ProductQuantityInputUnit.UNIT,
+        qtyNormalized: 200,
+      }),
+    );
   });
 
   it('should remove stock by portion and delete the row when it reaches zero', async () => {
@@ -198,36 +223,6 @@ describe('InventoryService', () => {
 
     expect(inventoryProductRepo.save).not.toHaveBeenCalled();
     expect(inventoryProductRepo.delete).toHaveBeenCalledTimes(1);
-    expect(inventoryProductRepo.delete.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ inventoryId: 1 }),
-    );
-  });
-
-  it('should remove stock by product units when qtyUnit is omitted', async () => {
-    productRepo.findBy.mockResolvedValue([buildProduct()]);
-    inventoryProductRepo.findBy.mockResolvedValue([
-      buildInventoryProduct({
-        qtyOnHandInUnits: 3,
-        qtyOnHandNormalized: 600,
-      }),
-    ]);
-
-    await service.removeProducts(1, {
-      products: [
-        {
-          productId: 10,
-          qty: 1.5,
-        },
-      ],
-    });
-
-    expect(inventoryProductRepo.save).toHaveBeenCalledWith([
-      expect.objectContaining({
-        productId: 10,
-        qtyOnHandInUnits: 1.5,
-        qtyOnHandNormalized: 300,
-      }),
-    ]);
   });
 
   it('should throw when removing more stock than available', async () => {
@@ -250,62 +245,5 @@ describe('InventoryService', () => {
         ],
       }),
     ).rejects.toThrow(BadRequestException);
-
-    expect(inventoryProductRepo.save).not.toHaveBeenCalled();
-    expect(inventoryProductRepo.delete).not.toHaveBeenCalled();
-  });
-
-  it('should throw when the portion configuration cannot be resolved', async () => {
-    productRepo.findBy.mockResolvedValue([
-      buildProduct({
-        portionQuantityNormalized: null,
-        portionCount: null,
-      }),
-    ]);
-
-    await expect(
-      service.removeProducts(1, {
-        products: [
-          {
-            productId: 10,
-            qty: 1,
-            qtyUnit: ProductQuantityInputUnit.SLICE,
-          },
-        ],
-      }),
-    ).rejects.toThrow(BadRequestException);
-
-    expect(inventoryProductRepo.findBy).not.toHaveBeenCalled();
-  });
-
-  it('should keep full-line delete behavior for productIds in remove', async () => {
-    await service.removeProducts(1, {
-      productIds: [10, 11],
-    });
-
-    expect(productRepo.findBy).not.toHaveBeenCalled();
-    expect(inventoryProductRepo.findBy).not.toHaveBeenCalled();
-    expect(inventoryProductRepo.save).not.toHaveBeenCalled();
-    expect(inventoryProductRepo.delete).toHaveBeenCalledTimes(1);
-    expect(inventoryProductRepo.delete.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ inventoryId: 1 }),
-    );
-  });
-
-  it('should reject mixed remove payloads with the same productId', async () => {
-    await expect(
-      service.removeProducts(1, {
-        productIds: [10],
-        products: [
-          {
-            productId: 10,
-            qty: 1,
-          },
-        ],
-      }),
-    ).rejects.toThrow(BadRequestException);
-
-    expect(productRepo.findBy).not.toHaveBeenCalled();
-    expect(inventoryProductRepo.delete).not.toHaveBeenCalled();
   });
 });

@@ -3,6 +3,7 @@ import { InventoryService } from './inventory.service';
 import { CreateInventoryDto } from './dto/create-inventory.dto';
 import { UpdateInventoryDto } from './dto/update-inventory.dto';
 import { UpdateInventoryProductsDto } from './dto/update-inventory-products.dto';
+import { ReconcileInventoryProductsDto } from './dto/reconcile-inventory-products.dto';
 
 @Controller('inventory')
 export class InventoryController {
@@ -47,6 +48,14 @@ export class InventoryController {
     @Body() updateInventoryProductsDto: UpdateInventoryProductsDto,
   ) {
     return this.inventoryService.removeProducts(+id, updateInventoryProductsDto);
+  }
+
+  @Patch(':id/products/reconcile')
+  reconcileProducts(
+    @Param('id') id: string,
+    @Body() reconcileInventoryProductsDto: ReconcileInventoryProductsDto,
+  ) {
+    return this.inventoryService.reconcileProducts(+id, reconcileInventoryProductsDto);
   }
 
   @Delete(':id')

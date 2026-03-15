@@ -1,5 +1,6 @@
 import { Column, Entity, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
 import { InventoryProduct } from './inventory-product.entity';
+import { InventoryPurchaseEvent } from './inventory-purchase-event.entity';
 
 @Entity()
 export class Inventory {
@@ -13,4 +14,7 @@ export class Inventory {
 
   @OneToMany(() => InventoryProduct, (inventoryProduct) => inventoryProduct.inventory)
   inventoryProducts: InventoryProduct[];
+
+  @OneToMany(() => InventoryPurchaseEvent, (purchaseEvent) => purchaseEvent.inventory)
+  purchaseEvents?: InventoryPurchaseEvent[];
 }

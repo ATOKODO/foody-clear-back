@@ -10,6 +10,7 @@ import {
   IsEnum,
   IsInt,
   Min,
+  IsString,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { UpdateProductNutritionValueDto } from './update-product-nutrition-value.dto';
@@ -30,6 +31,10 @@ export class UpdateProductDto extends PartialType(CreateProductDto) {
   @IsOptional()
   @IsEnum(ProductPriceUnit)
   readonly priceUnit?: ProductPriceUnit;
+
+  @IsOptional()
+  @IsString()
+  readonly priceEffectiveFrom?: string;
 
   @IsOptional()
   @IsInt()

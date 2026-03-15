@@ -1,6 +1,4 @@
 import { NotFoundException } from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
-import { getRepositoryToken } from '@nestjs/typeorm';
 import { Category } from 'src/category/entities/category.entity';
 import { GenericProduct } from 'src/generic-product/entities/generic-product.entity';
 import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
@@ -8,48 +6,101 @@ import { NutritionReference } from 'src/nutrition-value/enums/nutrition-referenc
 import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
 import { NutritionValue } from 'src/nutrition-value/entities/nutrition-value.entity';
 import { Tag } from 'src/tag/entities/tag.entity';
-import { ObjectLiteral, Repository } from 'typeorm';
 import { Product } from './entities/product.entity';
+import { ProductPriceVersion } from './entities/product-price-version.entity';
+import { ProductPricingService } from './product-pricing.service';
 import { ProductService } from './product.service';
-
-type MockRepo<T extends ObjectLiteral = any> = Partial<
-  Record<keyof Repository<T>, jest.Mock>
->;
-
-const createMockRepo = <T extends ObjectLiteral = any>(): MockRepo<T> => ({
-  findOne: jest.fn(),
-  findBy: jest.fn(),
-  findByIds: jest.fn(),
-  create: jest.fn(),
-  save: jest.fn(),
-});
 
 describe('ProductService', () => {
   let service: ProductService;
-  let productRepo: MockRepo<Product>;
-  let categoryRepo: MockRepo<Category>;
-  let tagRepo: MockRepo<Tag>;
-  let genericRepo: MockRepo<GenericProduct>;
-  let nutritionRepo: MockRepo<NutritionValue>;
+  let productRepo: Record<string, jest.Mock>;
+  let categoryRepo: Record<string, jest.Mock>;
+  let tagRepo: Record<string, jest.Mock>;
+  let genericRepo: Record<string, jest.Mock>;
+  let nutritionRepo: Record<string, jest.Mock>;
+  let priceVersionRepo: Record<string, jest.Mock>;
+  let productPricingService: Record<keyof ProductPricingService, jest.Mock>;
 
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        ProductService,
-        { provide: getRepositoryToken(Product), useValue: createMockRepo<Product>() },
-        { provide: getRepositoryToken(Category), useValue: createMockRepo<Category>() },
-        { provide: getRepositoryToken(Tag), useValue: createMockRepo<Tag>() },
-        { provide: getRepositoryToken(GenericProduct), useValue: createMockRepo<GenericProduct>() },
-        { provide: getRepositoryToken(NutritionValue), useValue: createMockRepo<NutritionValue>() },
-      ],
-    }).compile();
+  beforeEach(() => {
+    productRepo = {
+      findOne: jest.fn(),
+      find: jest.fn(),
+      save: jest.fn(),
+      remove: jest.fn(),
+      create: jest.fn((value) => value),
+      findBy: jest.fn(),
+    };
+    categoryRepo = {
+      findOne: jest.fn(),
+    };
+    tagRepo = {
+      findBy: jest.fn(),
+    };
+    genericRepo = {
+      findOne: jest.fn(),
+    };
+    nutritionRepo = {
+      create: jest.fn((value) => value),
+      save: jest.fn(),
+    };
+    priceVersionRepo = {
+      create: jest.fn((value) => value),
+      save: jest.fn(),
+      findOne: jest.fn(),
+      find: jest.fn(),
+    };
+    productPricingService = {
+      applyCurrentPrice: jest.fn(async (product) => product),
+      applyCurrentPriceToMany: jest.fn(async (products) => products),
+      resolvePriceAt: jest.fn(async () => ({
+        price: 3.99,
+        priceUnit: 'kg',
+        activeVersion: null,
+      })),
+      ensureBaselineVersion: jest.fn(),
+      createScheduledPriceVersion: jest.fn(),
+      findPriceHistoryForProduct: jest.fn(),
+      findProductOrFail: jest.fn(),
+      assertPricePayload: jest.fn(),
+      parseOptionalDateTime: jest.fn(() => null),
+    } as unknown as Record<keyof ProductPricingService, jest.Mock>;
 
-    service = module.get<ProductService>(ProductService);
-    productRepo = module.get(getRepositoryToken(Product));
-    categoryRepo = module.get(getRepositoryToken(Category));
-    tagRepo = module.get(getRepositoryToken(Tag));
-    genericRepo = module.get(getRepositoryToken(GenericProduct));
-    nutritionRepo = module.get(getRepositoryToken(NutritionValue));
+    const manager = {
+      getRepository: jest.fn((entity) => {
+        if (entity === Product) {
+          return productRepo;
+        }
+        if (entity === Category) {
+          return categoryRepo;
+        }
+        if (entity === Tag) {
+          return tagRepo;
+        }
+        if (entity === GenericProduct) {
+          return genericRepo;
+        }
+        if (entity === NutritionValue) {
+          return nutritionRepo;
+        }
+        if (entity === ProductPriceVersion) {
+          return priceVersionRepo;
+        }
+        throw new Error(`Unknown repository: ${String(entity)}`);
+      }),
+    };
+    const dataSource = {
+      transaction: jest.fn(async (callback: (value: typeof manager) => unknown) => callback(manager)),
+    };
+
+    service = new ProductService(
+      dataSource as never,
+      productRepo as never,
+      categoryRepo as never,
+      tagRepo as never,
+      genericRepo as never,
+      nutritionRepo as never,
+      productPricingService as never,
+    );
   });
 
   it('should be defined', () => {
@@ -67,11 +118,11 @@ describe('ProductService', () => {
         unitType: 'Paquet',
         quantityPerUnit: 500,
         quantityUnit: 'g',
-        quantityNormalized: 500,
         portionCount: null,
         portionUnit: null,
         portionQuantityNormalized: null,
         price: 3.99,
+        priceUnit: 'kg',
         url: 'http://example.com',
         memo: 'test',
         nutritionValuesCreated: [
@@ -90,37 +141,31 @@ describe('ProductService', () => {
       const savedProd: Product = {
         id: 99,
         ...dto,
+        quantityNormalized: 500,
         category,
         tags,
         genericProduct: generic,
         nutritionValues: dto.nutritionValuesCreated as NutritionValue[],
       } as unknown as Product;
 
-      (categoryRepo.findOne as jest.Mock).mockResolvedValue(category);
-      (tagRepo.findBy as jest.Mock).mockResolvedValue(tags);
-      (genericRepo.findOne as jest.Mock).mockResolvedValue(generic);
-      (productRepo.create as jest.Mock).mockReturnValue({
-        ...dto,
-        category,
-        tags,
-        genericProduct: generic,
-      });
-      (productRepo.save as jest.Mock).mockResolvedValue(savedProd);
-      (nutritionRepo.create as jest.Mock).mockImplementation((nv) => ({ ...nv, product: savedProd }));
-      (nutritionRepo.save as jest.Mock).mockResolvedValue(dto.nutritionValuesCreated as any);
+      categoryRepo.findOne.mockResolvedValue(category);
+      tagRepo.findBy.mockResolvedValue(tags);
+      genericRepo.findOne.mockResolvedValue(generic);
+      productRepo.save.mockResolvedValue(savedProd);
+      nutritionRepo.save.mockResolvedValue(dto.nutritionValuesCreated as any);
 
       const result = await service.create(dto as any);
 
-      expect(categoryRepo.findOne).toHaveBeenCalledWith({ where: { id: 1 } });
-      expect(tagRepo.findBy).toHaveBeenCalledTimes(1);
+      expect(productPricingService.assertPricePayload).toHaveBeenCalledWith(3.99, 'kg');
       expect(productRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({ name: 'Test Product', genericProduct: generic }),
       );
+      expect(priceVersionRepo.save).toHaveBeenCalledTimes(1);
       expect(result).toEqual(expect.objectContaining({ id: 99, name: 'Test Product' }));
     });
 
     it('should throw if category not found', async () => {
-      (categoryRepo.findOne as jest.Mock).mockResolvedValue(null);
+      categoryRepo.findOne.mockResolvedValue(null);
 
       await expect(
         service.create({

@@ -28,5 +28,6 @@ import { InventoryProduct } from 'src/inventory/entities/inventory-product.entit
   ],
   controllers: [InputDayController],
   providers: [InputDayService],
+  exports: [InputDayService],
 })
 export class InputDayModule {}

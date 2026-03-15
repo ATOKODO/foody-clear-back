@@ -69,6 +69,10 @@ export class CreateProductDto {
   priceUnit?: ProductPriceUnit;
 
   @IsOptional()
+  @IsString()
+  priceEffectiveFrom?: string;
+
+  @IsOptional()
   @IsUrl()
   url?: string;
 

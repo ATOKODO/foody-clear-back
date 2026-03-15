@@ -18,6 +18,8 @@ import { ProductUnitType } from '../enums/product-unit-type.enum';
 import { ProductPriceUnit } from '../enums/product-price-unit.enum';
 import { PortionUnit } from '../enums/portion-unit.enum';
 import { InventoryProduct } from '../../inventory/entities/inventory-product.entity';
+import { ProductPriceVersion } from './product-price-version.entity';
+import { InventoryPurchaseEvent } from 'src/inventory/entities/inventory-purchase-event.entity';
 
 @Entity()
 export class Product {
@@ -62,7 +64,7 @@ export class Product {
   portionQuantityNormalized: number | null;
 
   @Column('float', { nullable: true })
-  price: number;
+  price: number | null;
 
   @Column({ type: 'enum', enum: ProductPriceUnit, nullable: true })
   priceUnit: ProductPriceUnit | null;
@@ -78,5 +80,11 @@ export class Product {
 
   @OneToMany(() => InventoryProduct, (inventoryProduct) => inventoryProduct.product)
   inventoryProducts?: InventoryProduct[];
+
+  @OneToMany(() => ProductPriceVersion, (priceVersion) => priceVersion.product)
+  priceVersions?: ProductPriceVersion[];
+
+  @OneToMany(() => InventoryPurchaseEvent, (purchaseEvent) => purchaseEvent.product)
+  purchaseEvents?: InventoryPurchaseEvent[];
 }
 

@@ -7,11 +7,15 @@ import { Category } from 'src/category/entities/category.entity';
 import { GenericProduct } from 'src/generic-product/entities/generic-product.entity';
 import { NutritionValue } from 'src/nutrition-value/entities/nutrition-value.entity';
 import { Tag } from 'src/tag/entities/tag.entity';
+import { ProductPriceVersion } from './entities/product-price-version.entity';
+import { ProductPriceBootstrapService } from './product-price-bootstrap.service';
+import { ProductPricingService } from './product-pricing.service';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([
       Product,
+      ProductPriceVersion,
       Category,
       GenericProduct,
       Tag,
@@ -19,6 +23,7 @@ import { Tag } from 'src/tag/entities/tag.entity';
     ]),
   ],
   controllers: [ProductController],
-  providers: [ProductService],
+  providers: [ProductService, ProductPricingService, ProductPriceBootstrapService],
+  exports: [ProductPricingService],
 })
 export class ProductModule {}
