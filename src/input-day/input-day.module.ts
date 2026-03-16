@@ -11,6 +11,8 @@ import { DaySet } from 'src/day-set/entities/day-set.entity';
 import { Slot } from 'src/slot/entities/slot.entity';
 import { Inventory } from 'src/inventory/entities/inventory.entity';
 import { InventoryProduct } from 'src/inventory/entities/inventory-product.entity';
+import { Template } from 'src/template/entities/template.entity';
+import { TemplateItem } from 'src/template/entities/template-item.entity';
 
 @Module({
   imports: [
@@ -24,6 +26,8 @@ import { InventoryProduct } from 'src/inventory/entities/inventory-product.entit
       Slot,
       Inventory,
       InventoryProduct,
+      Template,
+      TemplateItem,
     ]),
   ],
   controllers: [InputDayController],

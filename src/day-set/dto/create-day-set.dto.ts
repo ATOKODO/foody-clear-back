@@ -28,4 +28,9 @@ export class CreateDaySetDto {
   @IsInt({ each: true })
   @Min(1, { each: true })
   slotIds?: number[];
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  templateId?: number | null;
 }

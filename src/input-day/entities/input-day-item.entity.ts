@@ -11,6 +11,7 @@ import { Slot } from '../../slot/entities/slot.entity';
 import { InputDay } from './input-day.entity';
 import { Inventory } from '../../inventory/entities/inventory.entity';
 import { ProductQuantityInputUnit } from '../../product/enums/product-quantity-input-unit.enum';
+import { TemplateItem } from 'src/template/entities/template-item.entity';
 
 @Entity()
 export class InputDayItem {
@@ -70,4 +71,15 @@ export class InputDayItem {
 
   @Column({ type: 'timestamptz', nullable: true })
   occurredAt: Date | null;
+
+  @Column({ nullable: true })
+  templateItemId: number | null;
+
+  @ManyToOne(() => TemplateItem, {
+    nullable: true,
+    eager: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({ name: 'templateItemId' })
+  templateItem: TemplateItem | null;
 }

@@ -1,5 +1,13 @@
-import { Column, Entity, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Column,
+  Entity,
+  JoinColumn,
+  ManyToOne,
+  OneToMany,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
 import { InputDayItem } from './input-day-item.entity';
+import { Template } from 'src/template/entities/template.entity';
 
 @Entity()
 export class InputDay {
@@ -11,4 +19,15 @@ export class InputDay {
 
   @OneToMany(() => InputDayItem, (item) => item.inputDay)
   items: InputDayItem[];
+
+  @Column({ nullable: true })
+  manualTemplateId: number | null;
+
+  @ManyToOne(() => Template, {
+    nullable: true,
+    eager: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({ name: 'manualTemplateId' })
+  manualTemplate: Template | null;
 }

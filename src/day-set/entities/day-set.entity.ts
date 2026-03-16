@@ -1,14 +1,17 @@
 import {
   Column,
   Entity,
+  JoinColumn,
   JoinTable,
   ManyToMany,
+  ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { Cycle } from '../../cycle/entities/cycle.entity';
 import { Slot } from '../../slot/entities/slot.entity';
 import { NutritionValue } from '../../nutrition-value/entities/nutrition-value.entity';
+import { Template } from 'src/template/entities/template.entity';
 
 @Entity()
 export class DaySet {
@@ -30,4 +33,15 @@ export class DaySet {
   @ManyToMany(() => Slot, (slot) => slot.daySets, { eager: true })
   @JoinTable()
   slots: Slot[];
+
+  @Column({ nullable: true })
+  templateId: number | null;
+
+  @ManyToOne(() => Template, (template) => template.daySets, {
+    nullable: true,
+    eager: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({ name: 'templateId' })
+  template: Template | null;
 }

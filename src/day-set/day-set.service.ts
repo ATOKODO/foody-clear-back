@@ -5,6 +5,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { DaySet } from './entities/day-set.entity';
 import { Slot } from 'src/slot/entities/slot.entity';
+import { Template } from 'src/template/entities/template.entity';
 
 @Injectable()
 export class DaySetService {
@@ -14,14 +15,22 @@ export class DaySetService {
 
     @InjectRepository(Slot)
     private readonly slotRepo: Repository<Slot>,
+
+    @InjectRepository(Template)
+    private readonly templateRepo: Repository<Template>,
   ) {}
 
   async create(createDaySetDto: CreateDaySetDto): Promise<DaySet> {
-    const { slotIds, ...payload } = createDaySetDto;
+    const { slotIds, templateId, ...payload } = createDaySetDto;
     const slots = slotIds?.length ? await this.getSlotsByIdsOrFail(slotIds) : [];
+    const template =
+      typeof templateId === 'number' ? await this.getTemplateByIdOrFail(templateId) : null;
+    this.assertTemplateSlotsMatchDaySet(template, slots);
     const daySet = this.daySetRepo.create({
       ...payload,
       slots,
+      template,
+      templateId: template?.id ?? null,
     });
     return this.daySetRepo.save(daySet);
   }
@@ -40,11 +49,17 @@ export class DaySetService {
 
   async update(id: number, updateDaySetDto: UpdateDaySetDto): Promise<DaySet> {
     const daySet = await this.findOne(id);
-    const { slotIds, ...payload } = updateDaySetDto;
+    const { slotIds, templateId, ...payload } = updateDaySetDto;
     Object.assign(daySet, payload);
     if (slotIds) {
       daySet.slots = await this.getSlotsByIdsOrFail(slotIds);
     }
+    if (Object.prototype.hasOwnProperty.call(updateDaySetDto, 'templateId')) {
+      daySet.template =
+        typeof templateId === 'number' ? await this.getTemplateByIdOrFail(templateId) : null;
+      daySet.templateId = daySet.template?.id ?? null;
+    }
+    this.assertTemplateSlotsMatchDaySet(daySet.template ?? null, daySet.slots ?? []);
     return this.daySetRepo.save(daySet);
   }
 
@@ -69,5 +84,39 @@ export class DaySetService {
     }
 
     return slots;
+  }
+
+  private async getTemplateByIdOrFail(templateId: number): Promise<Template> {
+    const template = await this.templateRepo.findOne({
+      where: { id: templateId },
+      relations: {
+        items: {
+          slot: true,
+        },
+      },
+    });
+
+    if (!template) {
+      throw new NotFoundException(`Template with id ${templateId} not found`);
+    }
+
+    return template;
+  }
+
+  private assertTemplateSlotsMatchDaySet(template: Template | null, slots: Slot[]): void {
+    if (!template) {
+      return;
+    }
+
+    const slotIds = new Set(slots.map((slot) => slot.id));
+    const invalidSlotIds = (template.items ?? [])
+      .map((item) => item.slot?.id ?? null)
+      .filter((slotId): slotId is number => slotId !== null && !slotIds.has(slotId));
+
+    if (invalidSlotIds.length > 0) {
+      throw new NotFoundException(
+        `Template contains slot(s) not present in day set: ${invalidSlotIds.join(', ')}`,
+      );
+    }
   }
 }

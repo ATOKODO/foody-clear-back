@@ -16,6 +16,7 @@ import { CycleAssignmentModule } from './cycle-assignment/cycle-assignment.modul
 import { InputDayModule } from './input-day/input-day.module';
 import { MetaModule } from './meta/meta.module';
 import { StatisticsModule } from './statistics/statistics.module';
+import { TemplateModule } from './template/template.module';
 
 
 @Module({
@@ -33,6 +34,7 @@ import { StatisticsModule } from './statistics/statistics.module';
     InventoryModule,
     CycleAssignmentModule,
     InputDayModule,
+    TemplateModule,
     MetaModule,
     StatisticsModule,
   ],

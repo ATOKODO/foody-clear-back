@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { InputDayItem } from './entities/input-day-item.entity';
 import { InputDay } from './entities/input-day.entity';
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
@@ -23,6 +23,8 @@ import { QuantityUnit } from 'src/product/enums/quantity-unit.enum';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 import { Inventory } from 'src/inventory/entities/inventory.entity';
 import { InventoryProduct } from 'src/inventory/entities/inventory-product.entity';
+import { Template } from 'src/template/entities/template.entity';
+import { TemplateItem } from 'src/template/entities/template-item.entity';
 import {
   CYCLE_DEFAULT_DAY_SET_ID,
   resolveCycleDaySetTimeline,
@@ -34,10 +36,13 @@ import {
   isNearZero,
   toProductUnits as toInventoryProductUnits,
 } from 'src/product/product-quantity.util';
+import { SetInputDayTemplateDto } from './dto/set-input-day-template.dto';
+import { ConvertTemplateItemDto } from './dto/convert-template-item.dto';
 
 type NutritionTotals = Record<string, number>;
 type NutritionTotalsOrStatus = Record<string, number | string>;
 type DayTargetSource = 'daySet' | 'cycle' | 'none';
+type TemplateAssociationSource = 'manual' | 'daySet' | 'none';
 
 type SlotDescriptor = {
   slotId: number | null;
@@ -61,6 +66,34 @@ type InputDayItemSummary = {
   qtyNormalized: number;
   insertedAt: string;
   occurredAt: string;
+  templateItemId: number | null;
+  nutritionValue: NutritionTotals;
+};
+
+type TemplateItemStockByInventory = {
+  inventoryId: number;
+  inventoryName: string;
+  qtyAvailableNormalized: number;
+  enoughStock: boolean;
+};
+
+type InputDayTemplateItemSummary = {
+  id: number;
+  productId: number;
+  productName: string;
+  qty: number;
+  qtyUnit: ProductQuantityInputUnit | null;
+  qtyNormalized: number;
+  slotId: number | null;
+  slotKey: string | null;
+  status: 'pending' | 'converted';
+  convertedItemId: number | null;
+  stockAvailability: {
+    enoughStock: boolean;
+    totalAvailableNormalized: number;
+    requestedQtyNormalized: number;
+  };
+  stockByInventory: TemplateItemStockByInventory[];
   nutritionValue: NutritionTotals;
 };
 
@@ -72,11 +105,14 @@ type ParsedSlotInput = {
 };
 
 type DayContext = {
+  inputDay: InputDay | null;
   assignment: CycleAssignment | null;
   daySet: DaySet | null;
   dayIndex: number | null;
   slots: SlotDescriptor[];
   cycleTargets: NutritionTotals | null;
+  template: Template | null;
+  templateSource: TemplateAssociationSource;
 };
 
 const INCOMPLETE_NUTRITION_VALUE = 'donnee incomplete';
@@ -130,6 +166,18 @@ export class InputDayService {
 
     @InjectRepository(CycleAssignment)
     private readonly assignmentRepo: Repository<CycleAssignment>,
+
+    @InjectRepository(Inventory)
+    private readonly inventoryRepo: Repository<Inventory>,
+
+    @InjectRepository(InventoryProduct)
+    private readonly inventoryProductRepo: Repository<InventoryProduct>,
+
+    @InjectRepository(Template)
+    private readonly templateRepo: Repository<Template>,
+
+    @InjectRepository(TemplateItem)
+    private readonly templateItemRepo: Repository<TemplateItem>,
   ) {}
 
   async getInputDay(dateLocal: string, timezone = 'UTC') {
@@ -183,6 +231,104 @@ export class InputDayService {
       timezone,
       days,
     };
+  }
+
+  async setTemplate(dateLocal: string, dto: SetInputDayTemplateDto) {
+    const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
+
+    await this.dataSource.transaction(async (manager) => {
+      const inputDay = await this.getOrCreateInputDay(normalizedDateLocal, manager);
+      const templateId = this.hasOwn(dto, 'templateId')
+        ? this.parseNullablePositiveInt(dto.templateId, 'templateId')
+        : null;
+      const context = await this.getDayContext(normalizedDateLocal);
+
+      if (templateId === null) {
+        inputDay.manualTemplate = null;
+        inputDay.manualTemplateId = null;
+        await manager.getRepository(InputDay).save(inputDay);
+        return;
+      }
+
+      const template = await this.findTemplateById(templateId, manager);
+      this.assertTemplateMatchesContext(template, context);
+      inputDay.manualTemplate = template;
+      inputDay.manualTemplateId = template.id;
+      await manager.getRepository(InputDay).save(inputDay);
+    });
+
+    return this.buildInputDayResponse(normalizedDateLocal, 'UTC');
+  }
+
+  async convertTemplateItem(
+    dateLocal: string,
+    templateItemId: number,
+    dto: ConvertTemplateItemDto,
+  ) {
+    const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
+    const inventoryId = this.parsePositiveInt(dto.inventoryId, 'inventoryId');
+
+    await this.dataSource.transaction(async (manager) => {
+      const context = await this.getDayContext(normalizedDateLocal);
+      if (!context.template) {
+        throw new NotFoundException(
+          `No template is associated with input day ${normalizedDateLocal}`,
+        );
+      }
+
+      const templateItem = await this.findTemplateItemById(templateItemId, manager);
+      if (templateItem.template?.id !== context.template.id) {
+        throw new NotFoundException(
+          `TemplateItem #${templateItemId} does not belong to the active template`,
+        );
+      }
+
+      const existingConvertedItem = await manager
+        .getRepository(InputDayItem)
+        .createQueryBuilder('item')
+        .leftJoinAndSelect('item.inputDay', 'inputDay')
+        .where('inputDay.dateLocal = :dateLocal', { dateLocal: normalizedDateLocal })
+        .andWhere('item.templateItemId = :templateItemId', { templateItemId })
+        .getOne();
+
+      if (existingConvertedItem) {
+        return;
+      }
+
+      const inventoryProduct = await this.getLockedInventoryProduct(
+        manager,
+        inventoryId,
+        templateItem.product.id,
+      );
+      const qtyNormalized = this.resolveStoredTemplateQtyNormalized(templateItem);
+      if (!hasEnoughStock(inventoryProduct.qtyOnHandNormalized, qtyNormalized)) {
+        throw new BadRequestException(
+          `Not enough stock in inventory #${inventoryId} for product #${templateItem.product.id}`,
+        );
+      }
+
+      const slotInput = {
+        productId: templateItem.product.id,
+        inventoryId,
+        qty: templateItem.qty,
+        ...(templateItem.qtyUnit ? { qtyUnit: templateItem.qtyUnit } : {}),
+        ...(templateItem.slot?.id ? { slotId: templateItem.slot.id } : {}),
+        ...(templateItem.slotKey ? { slotKey: templateItem.slotKey } : {}),
+      } as CreateInputDayItemDto;
+
+      await this.createItemForContext(
+        manager,
+        normalizedDateLocal,
+        context,
+        slotInput,
+        {
+          templateItem,
+          occurredAt: this.buildTemplateOccurredAt(normalizedDateLocal, templateItem),
+        },
+      );
+    });
+
+    return this.buildInputDayResponse(normalizedDateLocal, 'UTC');
   }
 
   async createItem(
@@ -344,6 +490,8 @@ export class InputDayService {
       .leftJoinAndSelect('item.slot', 'slot')
       .leftJoinAndSelect('item.product', 'product')
       .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
+      .leftJoinAndSelect('item.inventory', 'inventory')
+      .leftJoinAndSelect('item.templateItem', 'templateItem')
       .where('inputDay.dateLocal = :dateLocal', { dateLocal })
       .orderBy('item.id', 'ASC')
       .getMany();
@@ -390,6 +538,7 @@ export class InputDayService {
         qtyNormalized,
         insertedAt: insertedAtIso,
         occurredAt: occurredAtIso,
+        templateItemId: item.templateItemId ?? item.templateItem?.id ?? null,
         nutritionValue,
       };
 
@@ -408,6 +557,10 @@ export class InputDayService {
     });
 
     const sortedSlotEntries = Array.from(slotMap.values());
+    const templateItems = await this.buildInputDayTemplateItems(
+      context.template,
+      items,
+    );
 
     const daySetTargets = context.daySet
       ? this.asNullableNutritionTotals(
@@ -441,6 +594,33 @@ export class InputDayService {
       flattenedItems,
       dayTargetKeys,
     );
+    const pendingTemplateItems = templateItems.filter((item) => item.status === 'pending');
+    const projectedItems = [...flattenedItems, ...pendingTemplateItems];
+    const projectedTotalsBySlot = sortedSlotEntries.map((entry) => {
+      const slotTargets = entry.descriptor.nutritionValue;
+      const slotItems = [
+        ...entry.items,
+        ...pendingTemplateItems.filter(
+          (templateItem) => templateItem.slotKey === entry.descriptor.slotKey,
+        ),
+      ];
+      const slotAggregation = this.aggregateNutrition(
+        slotItems,
+        slotTargets ? Object.keys(slotTargets) : [],
+      );
+
+      return {
+        slot: entry.descriptor,
+        ...slotAggregation.totals,
+        targets: slotTargets,
+        deltaToTargets: this.computeDeltaToTargets(
+          slotAggregation.totals,
+          slotTargets,
+        ),
+        incompleteNutritionKeys: slotAggregation.incompleteNutritionKeys,
+      };
+    });
+    const projectedAggregation = this.aggregateNutrition(projectedItems, dayTargetKeys);
 
     return {
       dateLocal,
@@ -463,6 +643,16 @@ export class InputDayService {
             slots: context.slots,
           }
         : null,
+      templateAssociation: context.template
+        ? {
+            source: context.templateSource,
+            template: {
+              id: context.template.id,
+              title: context.template.title,
+            },
+          }
+        : null,
+      templateItems,
       items: flattenedItems,
       totalsMacros: {
         bySlot: totalsBySlot,
@@ -475,10 +665,36 @@ export class InputDayService {
         incompleteNutritionKeys: dayAggregation.incompleteNutritionKeys,
         targetSource: dayTargetSource,
       },
+      projectedTotalsMacros: context.template
+        ? {
+            bySlot: projectedTotalsBySlot,
+            dayTotal: projectedAggregation.totals,
+            targets: dayTargets,
+            deltaToTargets: this.computeDeltaToTargets(
+              projectedAggregation.totals,
+              dayTargets,
+            ),
+            incompleteNutritionKeys: projectedAggregation.incompleteNutritionKeys,
+            targetSource: dayTargetSource,
+          }
+        : null,
     };
   }
 
   private async getDayContext(dateLocal: string): Promise<DayContext> {
+    const inputDay = await this.inputDayRepo.findOne({
+      where: { dateLocal },
+      relations: {
+        manualTemplate: {
+          items: {
+            slot: true,
+            product: {
+              nutritionValues: true,
+            },
+          },
+        },
+      },
+    });
     const assignment = await this.assignmentRepo
       .createQueryBuilder('assignment')
       .leftJoinAndSelect('assignment.cycle', 'cycle')
@@ -487,6 +703,14 @@ export class InputDayService {
       .leftJoinAndSelect('daySet.nutritionValues', 'daySetNutritionValues')
       .leftJoinAndSelect('daySet.slots', 'slot')
       .leftJoinAndSelect('slot.nutritionValues', 'slotNutritionValues')
+      .leftJoinAndSelect('daySet.template', 'daySetTemplate')
+      .leftJoinAndSelect('daySetTemplate.items', 'daySetTemplateItems')
+      .leftJoinAndSelect('daySetTemplateItems.slot', 'daySetTemplateItemSlot')
+      .leftJoinAndSelect('daySetTemplateItems.product', 'daySetTemplateItemProduct')
+      .leftJoinAndSelect(
+        'daySetTemplateItemProduct.nutritionValues',
+        'daySetTemplateItemNutritionValues',
+      )
       .where('assignment.startDateLocal <= :dateLocal', { dateLocal })
       .andWhere('assignment.endDateLocal >= :dateLocal', { dateLocal })
       .orderBy('assignment.startDateLocal', 'DESC')
@@ -494,12 +718,16 @@ export class InputDayService {
       .getOne();
 
     if (!assignment) {
+      const manualTemplate = inputDay?.manualTemplate ?? null;
       return {
+        inputDay: inputDay ?? null,
         assignment: null,
         daySet: null,
         dayIndex: null,
         slots: [],
         cycleTargets: null,
+        template: manualTemplate,
+        templateSource: manualTemplate ? 'manual' : 'none',
       };
     }
 
@@ -519,11 +747,21 @@ export class InputDayService {
       : [];
 
     return {
+      inputDay: inputDay ?? null,
       assignment,
       daySet: activeDaySet,
       dayIndex,
       slots,
       cycleTargets: this.resolveCycleTargets(assignment),
+      template:
+        inputDay?.manualTemplate ??
+        activeDaySet?.template ??
+        null,
+      templateSource: inputDay?.manualTemplate
+        ? 'manual'
+        : activeDaySet?.template
+          ? 'daySet'
+          : 'none',
     };
   }
 
@@ -564,6 +802,137 @@ export class InputDayService {
 
   private filterItemsByContext(items: InputDayItem[]): InputDayItem[] {
     return items;
+  }
+
+  private async buildInputDayTemplateItems(
+    template: Template | null,
+    items: InputDayItem[],
+  ): Promise<InputDayTemplateItemSummary[]> {
+    if (!template) {
+      return [];
+    }
+
+    const templateItems = template.items ?? [];
+    const productIds = Array.from(new Set(templateItems.map((item) => item.product.id)));
+    const inventories = await this.inventoryRepo.find({
+      order: {
+        name: 'ASC',
+        id: 'ASC',
+      },
+    });
+    const inventoryProducts =
+      productIds.length > 0
+        ? await this.inventoryProductRepo.find({
+            where: {
+              productId: In(productIds),
+            },
+            relations: {
+              inventory: true,
+            },
+          })
+        : [];
+    const availabilityByProductId = this.buildAvailabilityByProductId(
+      productIds,
+      inventories,
+      inventoryProducts,
+    );
+    const convertedItemByTemplateItemId = new Map<number, InputDayItem>();
+    items.forEach((item) => {
+      const templateItemId = item.templateItemId ?? item.templateItem?.id ?? null;
+      if (templateItemId === null || convertedItemByTemplateItemId.has(templateItemId)) {
+        return;
+      }
+
+      convertedItemByTemplateItemId.set(templateItemId, item);
+    });
+
+    return templateItems.map((templateItem) => {
+      const qtyNormalized = this.resolveStoredTemplateQtyNormalized(templateItem);
+      const stock = availabilityByProductId.get(templateItem.product.id) ?? {
+        totalAvailableNormalized: 0,
+        stockByInventory: inventories.map((inventory) => ({
+          inventoryId: inventory.id,
+          inventoryName: inventory.name,
+          qtyAvailableNormalized: 0,
+        })),
+      };
+      const convertedItem = convertedItemByTemplateItemId.get(templateItem.id) ?? null;
+
+      return {
+        id: templateItem.id,
+        productId: templateItem.product.id,
+        productName: templateItem.product.name,
+        qty: templateItem.qty,
+        qtyUnit: templateItem.qtyUnit ?? null,
+        qtyNormalized,
+        slotId: templateItem.slot?.id ?? null,
+        slotKey: this.resolveStoredTemplateSlotKey(templateItem),
+        status: convertedItem ? 'converted' : 'pending',
+        convertedItemId: convertedItem?.id ?? null,
+        stockAvailability: {
+          enoughStock: stock.totalAvailableNormalized >= qtyNormalized,
+          totalAvailableNormalized: this.roundNumber(stock.totalAvailableNormalized),
+          requestedQtyNormalized: this.roundNumber(qtyNormalized),
+        },
+        stockByInventory: stock.stockByInventory.map((entry) => ({
+          ...entry,
+          enoughStock: entry.qtyAvailableNormalized >= qtyNormalized,
+        })),
+        nutritionValue: this.computeItemNutritionValue(
+          templateItem.product,
+          qtyNormalized,
+        ),
+      };
+    });
+  }
+
+  private buildAvailabilityByProductId(
+    productIds: number[],
+    inventories: Inventory[],
+    inventoryProducts: InventoryProduct[],
+  ): Map<
+    number,
+    {
+      totalAvailableNormalized: number;
+      stockByInventory: Array<{
+        inventoryId: number;
+        inventoryName: string;
+        qtyAvailableNormalized: number;
+      }>;
+    }
+  > {
+    const inventoryProductsByProductId = new Map<number, Map<number, number>>();
+
+    inventoryProducts.forEach((inventoryProduct) => {
+      const byInventory =
+        inventoryProductsByProductId.get(inventoryProduct.productId) ?? new Map<number, number>();
+      byInventory.set(
+        inventoryProduct.inventoryId,
+        this.roundNumber(inventoryProduct.qtyOnHandNormalized ?? 0),
+      );
+      inventoryProductsByProductId.set(inventoryProduct.productId, byInventory);
+    });
+
+    return new Map(
+      productIds.map((productId) => {
+        const qtyByInventory = inventoryProductsByProductId.get(productId) ?? new Map();
+        const stockByInventory = inventories.map((inventory) => ({
+          inventoryId: inventory.id,
+          inventoryName: inventory.name,
+          qtyAvailableNormalized: this.roundNumber(qtyByInventory.get(inventory.id) ?? 0),
+        }));
+
+        return [
+          productId,
+          {
+            totalAvailableNormalized: this.roundNumber(
+              stockByInventory.reduce((sum, entry) => sum + entry.qtyAvailableNormalized, 0),
+            ),
+            stockByInventory,
+          },
+        ] as const;
+      }),
+    );
   }
 
   private computeDayIndex(startDateLocal: string, dateLocal: string): number {
@@ -762,6 +1131,53 @@ export class InputDayService {
     return product;
   }
 
+  private async findTemplateById(
+    templateId: number,
+    manager?: EntityManager,
+  ): Promise<Template> {
+    const repo = manager ? manager.getRepository(Template) : this.templateRepo;
+    const template = await repo.findOne({
+      where: { id: templateId },
+      relations: {
+        items: {
+          slot: true,
+          product: {
+            nutritionValues: true,
+          },
+        },
+      },
+    });
+    if (!template) {
+      throw new NotFoundException(`Template with id ${templateId} not found`);
+    }
+
+    return template;
+  }
+
+  private async findTemplateItemById(
+    templateItemId: number,
+    manager?: EntityManager,
+  ): Promise<TemplateItem> {
+    const repo = manager ? manager.getRepository(TemplateItem) : this.templateItemRepo;
+    const item = await repo.findOne({
+      where: { id: templateItemId },
+      relations: {
+        template: {
+          items: true,
+        },
+        slot: true,
+        product: {
+          nutritionValues: true,
+        },
+      },
+    });
+    if (!item) {
+      throw new NotFoundException(`TemplateItem with id ${templateItemId} not found`);
+    }
+
+    return item;
+  }
+
   private async findInventoryById(
     manager: EntityManager,
     inventoryId: number,
@@ -795,6 +1211,10 @@ export class InputDayService {
     dateLocal: string,
     context: DayContext,
     dto: CreateInputDayItemDto,
+    options?: {
+      templateItem?: TemplateItem | null;
+      occurredAt?: Date | null;
+    },
   ): Promise<InputDayItem> {
     const inputDay = await this.getOrCreateInputDay(dateLocal, manager);
     const productId = this.parsePositiveInt(dto.productId, 'productId');
@@ -822,9 +1242,11 @@ export class InputDayService {
       context,
       this.parseSlotInput(dto),
     );
-    const occurredAt = this.hasOwn(dto, 'occurredAt')
-      ? this.parseNullableDateTime(dto.occurredAt, 'occurredAt') ?? new Date()
-      : new Date();
+    const occurredAt = options?.occurredAt
+      ? options.occurredAt
+      : this.hasOwn(dto, 'occurredAt')
+        ? this.parseNullableDateTime(dto.occurredAt, 'occurredAt') ?? new Date()
+        : new Date();
 
     stockRow.qtyOnHandNormalized = clampNearZero(
       stockRow.qtyOnHandNormalized - qtyNormalized,
@@ -845,6 +1267,8 @@ export class InputDayService {
       slot: slotSelection.slot,
       slotKey: slotSelection.slotKey,
       occurredAt,
+      templateItem: options?.templateItem ?? null,
+      templateItemId: options?.templateItem?.id ?? null,
     });
     return manager.getRepository(InputDayItem).save(item);
   }
@@ -987,6 +1411,15 @@ export class InputDayService {
     return this.computeQtyNormalized(item.product, item.qty, fallbackUnit);
   }
 
+  private resolveStoredTemplateQtyNormalized(item: TemplateItem): number {
+    if (item.qtyNormalized != null) {
+      return item.qtyNormalized;
+    }
+
+    const fallbackUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product);
+    return this.computeQtyNormalized(item.product, item.qty, fallbackUnit);
+  }
+
   private resolveOccurredAt(
     item: Pick<InputDayItem, 'occurredAt' | 'insertedAt'>,
   ): Date {
@@ -999,6 +1432,50 @@ export class InputDayService {
   ): string | null {
     const resolved = item.slot?.key ?? item.slotKey ?? null;
     return resolved?.trim().length ? resolved.trim() : null;
+  }
+
+  private resolveStoredTemplateSlotKey(
+    item: Pick<TemplateItem, 'slot' | 'slotKey'>,
+  ): string | null {
+    const resolved = item.slot?.key ?? item.slotKey ?? null;
+    return resolved?.trim().length ? resolved.trim() : null;
+  }
+
+  private buildTemplateOccurredAt(
+    dateLocal: string,
+    templateItem: TemplateItem,
+  ): Date {
+    const slotTime = templateItem.slot?.startTime;
+    const iso = slotTime
+      ? DateTime.fromISO(`${dateLocal}T${slotTime}`, { zone: 'UTC' })
+      : DateTime.fromISO(dateLocal, { zone: 'UTC' }).set({
+          hour: 12,
+          minute: 0,
+          second: 0,
+          millisecond: 0,
+        });
+
+    return iso.isValid ? iso.toJSDate() : new Date(`${dateLocal}T12:00:00.000Z`);
+  }
+
+  private assertTemplateMatchesContext(
+    template: Template,
+    context: Pick<DayContext, 'daySet'>,
+  ): void {
+    if (!context.daySet) {
+      return;
+    }
+
+    const slotIds = new Set((context.daySet.slots ?? []).map((slot) => slot.id));
+    const invalidSlotIds = (template.items ?? [])
+      .map((item) => item.slot?.id ?? null)
+      .filter((slotId): slotId is number => slotId !== null && !slotIds.has(slotId));
+
+    if (invalidSlotIds.length > 0) {
+      throw new BadRequestException(
+        `Template contains slot(s) not present in active DaySet: ${invalidSlotIds.join(', ')}`,
+      );
+    }
   }
 
   private async reconcileItemStockUpdate(
@@ -1173,7 +1650,7 @@ export class InputDayService {
   }
 
   private aggregateNutrition(
-    items: InputDayItemSummary[],
+    items: Array<{ nutritionValue: NutritionTotals }>,
     seedKeys: string[] = [],
   ): { totals: NutritionTotalsOrStatus; incompleteNutritionKeys: string[] } {
     const keySet = new Set<string>(seedKeys);
@@ -1380,6 +1857,7 @@ export class InputDayService {
       .leftJoinAndSelect('item.product', 'product')
       .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
       .leftJoinAndSelect('item.inventory', 'inventory')
+      .leftJoinAndSelect('item.templateItem', 'templateItem')
       .where('item.id = :itemId', { itemId });
 
     if (withLock) {

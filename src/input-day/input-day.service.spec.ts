@@ -20,12 +20,7 @@ describe('InputDayService', () => {
     }) as Product;
 
   beforeEach(() => {
-    service = new InputDayService(
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-    );
+    service = createService();
   });
 
   it('should keep portion conversion working with stored portionQuantityNormalized', () => {
@@ -158,6 +153,7 @@ describe('InputDayService', () => {
       startDateLocal: '2026-03-01',
       endDateLocal: '2026-03-07',
       cycle: {
+        durationDays: 7,
         nutritionValues: [
           nutritionValue(NutritionKey.PROTEIN, 180),
           nutritionValue(NutritionKey.CARBOHYDRATE, 120),
@@ -181,12 +177,9 @@ describe('InputDayService', () => {
       },
     });
 
-    service = new InputDayService(
-      {} as never,
-      {} as never,
-      { createQueryBuilder: jest.fn() } as never,
-      { createQueryBuilder: jest.fn().mockReturnValue(assignmentQuery) } as never,
-    );
+    service = createService({
+      assignmentRepo: { createQueryBuilder: jest.fn().mockReturnValue(assignmentQuery) },
+    });
 
     const context = await (service as any).getDayContext('2026-03-03');
 
@@ -206,6 +199,7 @@ describe('InputDayService', () => {
       startDateLocal: '2026-03-01',
       endDateLocal: '2026-03-07',
       cycle: {
+        durationDays: 7,
         nutritionValues: [
           nutritionValue(NutritionKey.PROTEIN, 180),
           nutritionValue(NutritionKey.CARBOHYDRATE, 120),
@@ -229,12 +223,9 @@ describe('InputDayService', () => {
       },
     });
 
-    service = new InputDayService(
-      {} as never,
-      {} as never,
-      { createQueryBuilder: jest.fn() } as never,
-      { createQueryBuilder: jest.fn().mockReturnValue(assignmentQuery) } as never,
-    );
+    service = createService({
+      assignmentRepo: { createQueryBuilder: jest.fn().mockReturnValue(assignmentQuery) },
+    });
 
     const context = await (service as any).getDayContext('2026-03-04');
 
@@ -249,12 +240,11 @@ describe('InputDayService', () => {
   });
 
   it('should return cycle targets when no day set is active for the current day', async () => {
-    service = new InputDayService(
-      {} as never,
-      {} as never,
-      { createQueryBuilder: jest.fn().mockReturnValue(createItemsQueryBuilder()) } as never,
-      {} as never,
-    );
+    service = createService({
+      inputDayItemRepo: {
+        createQueryBuilder: jest.fn().mockReturnValue(createItemsQueryBuilder()),
+      },
+    });
 
     jest.spyOn(service as any, 'getDayContext').mockResolvedValue({
       assignment: {
@@ -292,12 +282,11 @@ describe('InputDayService', () => {
   });
 
   it('should keep day set targets and slots when a day set is active', async () => {
-    service = new InputDayService(
-      {} as never,
-      {} as never,
-      { createQueryBuilder: jest.fn().mockReturnValue(createItemsQueryBuilder()) } as never,
-      {} as never,
-    );
+    service = createService({
+      inputDayItemRepo: {
+        createQueryBuilder: jest.fn().mockReturnValue(createItemsQueryBuilder()),
+      },
+    });
 
     jest.spyOn(service as any, 'getDayContext').mockResolvedValue({
       assignment: {
@@ -393,6 +382,64 @@ describe('InputDayService', () => {
       orderBy: jest.fn().mockReturnThis(),
       getMany: jest.fn().mockResolvedValue(items),
     };
+  }
+
+  function createInputDayQueryBuilder(items: unknown[] = []) {
+    return {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(items),
+    };
+  }
+
+  function createService(
+    overrides: {
+      dataSource?: unknown;
+      inputDayRepo?: Record<string, unknown>;
+      inputDayItemRepo?: Record<string, unknown>;
+      assignmentRepo?: Record<string, unknown>;
+      inventoryRepo?: Record<string, unknown>;
+      inventoryProductRepo?: Record<string, unknown>;
+      templateRepo?: Record<string, unknown>;
+      templateItemRepo?: Record<string, unknown>;
+    } = {},
+  ): InputDayService {
+    return new InputDayService(
+      (overrides.dataSource ?? {}) as never,
+      ({
+        findOne: jest.fn().mockResolvedValue(null),
+        save: jest.fn(),
+        create: jest.fn(),
+        ...(overrides.inputDayRepo ?? {}),
+      }) as never,
+      ({
+        createQueryBuilder: jest.fn().mockReturnValue(createInputDayQueryBuilder()),
+        ...(overrides.inputDayItemRepo ?? {}),
+      }) as never,
+      ({
+        createQueryBuilder: jest.fn().mockReturnValue(createAssignmentQueryBuilder(null)),
+        ...(overrides.assignmentRepo ?? {}),
+      }) as never,
+      ({
+        find: jest.fn().mockResolvedValue([]),
+        ...(overrides.inventoryRepo ?? {}),
+      }) as never,
+      ({
+        find: jest.fn().mockResolvedValue([]),
+        ...(overrides.inventoryProductRepo ?? {}),
+      }) as never,
+      ({
+        findOne: jest.fn().mockResolvedValue(null),
+        ...(overrides.templateRepo ?? {}),
+      }) as never,
+      ({
+        findOne: jest.fn().mockResolvedValue(null),
+        ...(overrides.templateItemRepo ?? {}),
+      }) as never,
+    );
   }
 
   function nutritionValue(nutritionKey: NutritionKey, amount: number) {

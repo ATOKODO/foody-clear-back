@@ -3,6 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { DaySetService } from './day-set.service';
 import { DaySet } from './entities/day-set.entity';
 import { Slot } from 'src/slot/entities/slot.entity';
+import { Template } from 'src/template/entities/template.entity';
 
 describe('DaySetService', () => {
   let service: DaySetService;
@@ -25,6 +26,12 @@ describe('DaySetService', () => {
           provide: getRepositoryToken(Slot),
           useValue: {
             find: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(Template),
+          useValue: {
+            findOne: jest.fn(),
           },
         },
       ],
