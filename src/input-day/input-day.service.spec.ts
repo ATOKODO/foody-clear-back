@@ -5,6 +5,7 @@ import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
 import { PortionUnit } from 'src/product/enums/portion-unit.enum';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 import { InputDayService } from './input-day.service';
+import { TypeOrmPlanningReadModel } from 'src/contexts/planning/infrastructure/read-models/typeorm-planning-read-model';
 
 describe('InputDayService', () => {
   let service: InputDayService;
@@ -246,7 +247,7 @@ describe('InputDayService', () => {
       },
     });
 
-    jest.spyOn(service as any, 'getDayContext').mockResolvedValue({
+    jest.spyOn((service as any).planningReadModel, 'getDayContext').mockResolvedValue({
       assignment: {
         id: 7,
         startDateLocal: '2026-03-01',
@@ -288,7 +289,7 @@ describe('InputDayService', () => {
       },
     });
 
-    jest.spyOn(service as any, 'getDayContext').mockResolvedValue({
+    jest.spyOn((service as any).planningReadModel, 'getDayContext').mockResolvedValue({
       assignment: {
         id: 8,
         startDateLocal: '2026-03-01',
@@ -397,7 +398,10 @@ describe('InputDayService', () => {
 
   function createService(
     overrides: {
-      dataSource?: unknown;
+      clock?: { now: jest.Mock };
+      unitOfWork?: { execute: jest.Mock };
+      catalogProductPort?: Record<string, unknown>;
+      inventoryStockPort?: Record<string, unknown>;
       inputDayRepo?: Record<string, unknown>;
       inputDayItemRepo?: Record<string, unknown>;
       assignmentRepo?: Record<string, unknown>;
@@ -407,8 +411,41 @@ describe('InputDayService', () => {
       templateItemRepo?: Record<string, unknown>;
     } = {},
   ): InputDayService {
+    const inventoryStockPort = {
+      listInventories: jest.fn().mockResolvedValue([]),
+      getAvailability: jest.fn().mockResolvedValue([]),
+      consume: jest.fn(),
+      restore: jest.fn(),
+      ...(overrides.inventoryStockPort ?? {}),
+    };
+    const planningReadModel = new TypeOrmPlanningReadModel(
+      ({
+        findOne: jest.fn().mockResolvedValue(null),
+        ...(overrides.inputDayRepo ?? {}),
+      }) as never,
+      ({
+        createQueryBuilder: jest.fn().mockReturnValue(createInputDayQueryBuilder()),
+        ...(overrides.inputDayItemRepo ?? {}),
+      }) as never,
+      ({
+        createQueryBuilder: jest.fn().mockReturnValue(createAssignmentQueryBuilder(null)),
+        ...(overrides.assignmentRepo ?? {}),
+      }) as never,
+      inventoryStockPort as never,
+    );
+
     return new InputDayService(
-      (overrides.dataSource ?? {}) as never,
+      (overrides.clock ?? { now: jest.fn(() => new Date()) }) as never,
+      (overrides.unitOfWork ?? {
+        execute: jest.fn(async (work: (context: unknown) => unknown) =>
+          work({ manager: {} }),
+        ),
+      }) as never,
+      (overrides.catalogProductPort ?? {
+        findById: jest.fn(),
+      }) as never,
+      inventoryStockPort as never,
+      planningReadModel as never,
       ({
         findOne: jest.fn().mockResolvedValue(null),
         save: jest.fn(),

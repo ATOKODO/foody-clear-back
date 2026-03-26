@@ -3,40 +3,20 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { DatabaseModule } from './database/database.module';
 import { ConfigModule } from '@nestjs/config';
-import { ProductModule } from './product/product.module';
-import { CategoryModule } from './category/category.module';
-import { NutritionValueModule } from './nutrition-value/nutrition-value.module';
-import { GenericProductModule } from './generic-product/generic-product.module';
-import { TagModule } from './tag/tag.module';
-import { CycleModule } from './cycle/cycle.module';
-import { DaySetModule } from './day-set/day-set.module';
-import { SlotModule } from './slot/slot.module';
-import { InventoryModule } from './inventory/inventory.module';
-import { CycleAssignmentModule } from './cycle-assignment/cycle-assignment.module';
-import { InputDayModule } from './input-day/input-day.module';
-import { MetaModule } from './meta/meta.module';
-import { StatisticsModule } from './statistics/statistics.module';
-import { TemplateModule } from './template/template.module';
+import { CatalogModule } from './contexts/catalog/catalog.module';
+import { InventoryModule } from './contexts/inventory/inventory.module';
+import { PlanningModule } from './contexts/planning/planning.module';
+import { ReportingModule } from './contexts/reporting/reporting.module';
 
 
 @Module({
   imports: [
     ConfigModule.forRoot({isGlobal: true}),
     DatabaseModule,
-    ProductModule,
-    CategoryModule,
-    NutritionValueModule,
-    GenericProductModule,
-    TagModule,
-    CycleModule,
-    DaySetModule,
-    SlotModule,
+    CatalogModule,
     InventoryModule,
-    CycleAssignmentModule,
-    InputDayModule,
-    TemplateModule,
-    MetaModule,
-    StatisticsModule,
+    PlanningModule,
+    ReportingModule,
   ],
   controllers: [AppController],
   providers: [AppService],

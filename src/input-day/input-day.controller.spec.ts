@@ -1,6 +1,16 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { InputDayController } from './input-day.controller';
-import { InputDayService } from './input-day.service';
+import {
+  ConvertTemplateItemUseCase,
+  CreateInputDayItemUseCase,
+  CreateInputDayItemsUseCase,
+  GetInputDayUseCase,
+  GetInputMonthUseCase,
+  GetInputWeekUseCase,
+  RemoveInputDayItemUseCase,
+  SetManualTemplateUseCase,
+  UpdateInputDayItemUseCase,
+} from 'src/contexts/planning/application/use-cases/input-day.use-cases';
 
 describe('InputDayController', () => {
   let controller: InputDayController;
@@ -10,15 +20,57 @@ describe('InputDayController', () => {
       controllers: [InputDayController],
       providers: [
         {
-          provide: InputDayService,
+          provide: GetInputWeekUseCase,
           useValue: {
-            getInputWeek: jest.fn(),
-            getInputMonth: jest.fn(),
-            getInputDay: jest.fn(),
-            createItem: jest.fn(),
-            createItems: jest.fn(),
-            updateItem: jest.fn(),
-            removeItem: jest.fn(),
+            execute: jest.fn(),
+          },
+        },
+        {
+          provide: GetInputMonthUseCase,
+          useValue: {
+            execute: jest.fn(),
+          },
+        },
+        {
+          provide: GetInputDayUseCase,
+          useValue: {
+            execute: jest.fn(),
+          },
+        },
+        {
+          provide: CreateInputDayItemUseCase,
+          useValue: {
+            execute: jest.fn(),
+          },
+        },
+        {
+          provide: CreateInputDayItemsUseCase,
+          useValue: {
+            execute: jest.fn(),
+          },
+        },
+        {
+          provide: UpdateInputDayItemUseCase,
+          useValue: {
+            execute: jest.fn(),
+          },
+        },
+        {
+          provide: RemoveInputDayItemUseCase,
+          useValue: {
+            execute: jest.fn(),
+          },
+        },
+        {
+          provide: SetManualTemplateUseCase,
+          useValue: {
+            execute: jest.fn(),
+          },
+        },
+        {
+          provide: ConvertTemplateItemUseCase,
+          useValue: {
+            execute: jest.fn(),
           },
         },
       ],
@@ -32,12 +84,12 @@ describe('InputDayController', () => {
   });
 
   it('should delegate month requests to the service', () => {
-    const service = (controller as any).inputDayService as {
-      getInputMonth: jest.Mock;
+    const useCase = (controller as any).getInputMonthUseCase as {
+      execute: jest.Mock;
     };
 
     controller.getInputMonth('2026-03-14', 'Europe/Paris');
 
-    expect(service.getInputMonth).toHaveBeenCalledWith('2026-03-14', 'Europe/Paris');
+    expect(useCase.execute).toHaveBeenCalledWith('2026-03-14', 'Europe/Paris');
   });
 });

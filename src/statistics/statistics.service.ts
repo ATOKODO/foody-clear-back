@@ -18,6 +18,19 @@ type ProductPricePoint = {
   effectiveTo: string | null;
 };
 
+type InputDaySnapshot = {
+  assignment: unknown;
+  daySet: unknown;
+  items: unknown[];
+  totalsMacros?: {
+    targetSource?: string;
+    dayTotal?: Record<string, unknown>;
+    targets?: Record<string, unknown> | null;
+    deltaToTargets?: Record<string, unknown> | null;
+    incompleteNutritionKeys?: string[];
+  } | null;
+};
+
 @Injectable()
 export class StatisticsService {
   constructor(
@@ -123,7 +136,10 @@ export class StatisticsService {
         incompletePurchaseCount: 0,
         events: [],
       };
-      const inputDay = await this.inputDayService.getInputDay(dateLocal, zone);
+      const inputDay = (await this.inputDayService.getInputDay(
+        dateLocal,
+        zone,
+      )) as InputDaySnapshot;
       totalAmount = Math.round((totalAmount + expense.totalAmount) * 100) / 100;
       purchaseCount += expense.purchaseCount;
       incompletePurchaseCount += expense.incompletePurchaseCount;

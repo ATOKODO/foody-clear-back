@@ -23,6 +23,7 @@ import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-inp
 import { QuantityUnit } from 'src/product/enums/quantity-unit.enum';
 import { computeQtyNormalized as computeProductQtyNormalized } from 'src/product/product-quantity.util';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
+import { TemplateAggregate } from 'src/contexts/planning/domain/aggregates/template.aggregate';
 
 type NutritionTotals = Record<string, number>;
 type NutritionTotalsOrStatus = Record<string, number | string>;
@@ -566,10 +567,10 @@ export class TemplateService {
   }
 
   private assertTemplateMatchesDaySet(template: Template, daySet: DaySet): void {
-    const slotIds = new Set((daySet.slots ?? []).map((slot) => slot.id));
-    const invalidSlotIds = (template.items ?? [])
-      .map((item) => item.slot?.id ?? null)
-      .filter((slotId): slotId is number => slotId !== null && !slotIds.has(slotId));
+    const invalidSlotIds = TemplateAggregate.getInvalidSlotIds(
+      (template.items ?? []).map((item) => item.slot?.id ?? null),
+      (daySet.slots ?? []).map((slot) => slot.id),
+    );
 
     if (invalidSlotIds.length > 0) {
       throw new BadRequestException(

@@ -12,10 +12,10 @@ import { CycleAssignment } from './entities/cycle-assignment.entity';
 import { Cycle } from 'src/cycle/entities/cycle.entity';
 import { DateTime } from 'luxon';
 import {
-  computeCycleEndDateLocal,
   normalizeCycleDurationFields,
   resolveCycleDurationDays,
 } from 'src/cycle/cycle-duration.util';
+import { CycleAssignmentAggregate } from 'src/contexts/planning/domain/aggregates/cycle-assignment.aggregate';
 
 @Injectable()
 export class CycleAssignmentService {
@@ -124,7 +124,7 @@ export class CycleAssignmentService {
 
   private computeAssignmentEndDateLocal(startDateLocal: string, cycle: Cycle): string {
     const durationDays = resolveCycleDurationDays(cycle);
-    return computeCycleEndDateLocal(startDateLocal, durationDays);
+    return CycleAssignmentAggregate.computeEndDateLocal(startDateLocal, durationDays);
   }
 
   private normalizeAssignment(assignment: CycleAssignment): CycleAssignment {

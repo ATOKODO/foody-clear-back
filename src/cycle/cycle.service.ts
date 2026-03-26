@@ -25,6 +25,7 @@ import {
   normalizeDaySetTimeline,
   resolveCycleDaySetTimeline,
 } from './cycle-day-set-order.util';
+import { CycleAggregate } from 'src/contexts/planning/domain/aggregates/cycle.aggregate';
 
 type CycleAssignmentRescheduleOptions = {
   scope: CycleAssignmentRescheduleScope;
@@ -447,9 +448,21 @@ export class CycleService {
   }
 
   private normalizeCycle(cycle: Cycle): Cycle {
-    const normalizedCycle = normalizeCycleDurationFields(cycle);
+    const normalizedDuration = CycleAggregate.normalize({
+      durationDays: cycle.durationDays,
+      durationCount: cycle.durationCount,
+      durationType: String(cycle.durationType),
+      daySetOrder: cycle.daySetOrder,
+      daySets: cycle.daySets ?? [],
+    });
+    const normalizedCycle = normalizeCycleDurationFields({
+      ...cycle,
+      durationDays: normalizedDuration.durationDays,
+      durationCount: normalizedDuration.durationCount,
+      durationType: normalizedDuration.durationType as Cycle['durationType'],
+    });
     const daySetOrder = resolveCycleDaySetTimeline({
-      daySetOrder: normalizedCycle.daySetOrder,
+      daySetOrder: normalizedDuration.daySetOrder,
       daySets: normalizedCycle.daySets ?? [],
       durationDays: normalizedCycle.durationDays,
       durationCount: normalizedCycle.durationCount,

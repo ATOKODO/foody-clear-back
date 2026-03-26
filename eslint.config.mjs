@@ -31,4 +31,31 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-argument': 'warn'
     },
   },
+  {
+    files: ['src/contexts/*/domain/**/*.ts', 'src/contexts/*/application/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'typeorm',
+              message: 'Domain and application layers must not depend on TypeORM.',
+            },
+          ],
+          patterns: [
+            {
+              group: ['@nestjs/*'],
+              message: 'Domain and application layers must not depend on NestJS.',
+            },
+            {
+              group: ['src/**/entities/*'],
+              message:
+                'Domain and application layers must not depend on persistence entities.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 );

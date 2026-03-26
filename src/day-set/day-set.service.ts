@@ -6,6 +6,7 @@ import { In, Repository } from 'typeorm';
 import { DaySet } from './entities/day-set.entity';
 import { Slot } from 'src/slot/entities/slot.entity';
 import { Template } from 'src/template/entities/template.entity';
+import { DaySetAggregate } from 'src/contexts/planning/domain/aggregates/day-set.aggregate';
 
 @Injectable()
 export class DaySetService {
@@ -108,10 +109,10 @@ export class DaySetService {
       return;
     }
 
-    const slotIds = new Set(slots.map((slot) => slot.id));
-    const invalidSlotIds = (template.items ?? [])
-      .map((item) => item.slot?.id ?? null)
-      .filter((slotId): slotId is number => slotId !== null && !slotIds.has(slotId));
+    const invalidSlotIds = DaySetAggregate.getInvalidTemplateSlotIds(
+      (template.items ?? []).map((item) => item.slot?.id ?? null),
+      slots.map((slot) => slot.id),
+    );
 
     if (invalidSlotIds.length > 0) {
       throw new NotFoundException(

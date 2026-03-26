@@ -1,0 +1,647 @@
+import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { DateTime } from 'luxon';
+import { InputDay } from 'src/input-day/entities/input-day.entity';
+import { InputDayItem } from 'src/input-day/entities/input-day-item.entity';
+import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
+import { Template } from 'src/template/entities/template.entity';
+import { TemplateItem } from 'src/template/entities/template-item.entity';
+import {
+  INVENTORY_STOCK_PORT,
+  InventoryDescriptor,
+  InventoryStockPort,
+  ProductStockAvailability,
+} from '../../application/ports/inventory-stock.port';
+import {
+  PLANNING_READ_MODEL_PORT,
+  PlanningReadModelPort,
+} from '../../application/ports/planning-read-model.port';
+import { SlotResolver } from '../../domain/services/slot-resolver';
+import {
+  NutritionAccumulator,
+  NutritionTotals,
+} from '../../domain/services/nutrition-accumulator';
+import { QuantityNormalizer } from '../../domain/services/quantity-normalizer';
+import { LocalDate } from '../../domain/value-objects/local-date';
+import { CycleAggregate } from '../../domain/aggregates/cycle.aggregate';
+
+type DayTargetSource = 'daySet' | 'cycle' | 'none';
+type TemplateAssociationSource = 'manual' | 'daySet' | 'none';
+
+type SlotDescriptor = {
+  slotId: number | null;
+  slotKey: string;
+  title: string;
+  sortOrder: number;
+  startTime: string | null;
+  endTime: string | null;
+  nutritionValue: NutritionTotals | null;
+};
+
+type InputDayItemSummary = {
+  id: number;
+  productId: number;
+  productName: string;
+  inventoryId: number | null;
+  slotId: number | null;
+  slotKey: string | null;
+  qty: number;
+  qtyUnit: string | null;
+  qtyNormalized: number;
+  insertedAt: string;
+  occurredAt: string;
+  templateItemId: number | null;
+  nutritionValue: NutritionTotals;
+};
+
+type InputDayTemplateItemSummary = {
+  id: number;
+  productId: number;
+  productName: string;
+  qty: number;
+  qtyUnit: string | null;
+  qtyNormalized: number;
+  slotId: number | null;
+  slotKey: string | null;
+  status: 'pending' | 'converted';
+  convertedItemId: number | null;
+  stockAvailability: {
+    enoughStock: boolean;
+    totalAvailableNormalized: number;
+    requestedQtyNormalized: number;
+  };
+  stockByInventory: Array<{
+    inventoryId: number;
+    inventoryName: string;
+    qtyAvailableNormalized: number;
+    enoughStock: boolean;
+  }>;
+  nutritionValue: NutritionTotals;
+};
+
+type DayContext = {
+  inputDay: InputDay | null;
+  assignment: CycleAssignment | null;
+  daySet: any | null;
+  dayIndex: number | null;
+  slots: SlotDescriptor[];
+  cycleTargets: NutritionTotals | null;
+  template: Template | null;
+  templateSource: TemplateAssociationSource;
+};
+
+const DAYS_IN_WEEK = 7;
+
+@Injectable()
+export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
+  private readonly slotResolver = new SlotResolver();
+  private readonly nutritionAccumulator = new NutritionAccumulator();
+
+  constructor(
+    @InjectRepository(InputDay)
+    private readonly inputDayRepo: Repository<InputDay>,
+
+    @InjectRepository(InputDayItem)
+    private readonly inputDayItemRepo: Repository<InputDayItem>,
+
+    @InjectRepository(CycleAssignment)
+    private readonly assignmentRepo: Repository<CycleAssignment>,
+
+    @Inject(INVENTORY_STOCK_PORT)
+    private readonly inventoryStockPort: InventoryStockPort,
+  ) {}
+
+  async getInputDay(dateLocal: string, timezone = 'UTC'): Promise<unknown> {
+    const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
+    return this.buildInputDayResponse(normalizedDateLocal, timezone);
+  }
+
+  async getInputWeek(startDateLocal: string, timezone = 'UTC'): Promise<unknown> {
+    const normalizedStartDateLocal = this.validateDateLocal(
+      startDateLocal,
+      'startDateLocal',
+    );
+    const start = LocalDate.parse(normalizedStartDateLocal);
+
+    const days = await Promise.all(
+      Array.from({ length: DAYS_IN_WEEK }, (_, offset) =>
+        this.buildInputDayResponse(start.plusDays(offset).toString(), timezone),
+      ),
+    );
+
+    return {
+      startDateLocal: normalizedStartDateLocal,
+      endDateLocal: start.plusDays(DAYS_IN_WEEK - 1).toString(),
+      timezone,
+      days,
+    };
+  }
+
+  async getInputMonth(dateLocal: string, timezone = 'UTC'): Promise<unknown> {
+    const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
+    const monthStart = DateTime.fromISO(normalizedDateLocal).startOf('month');
+    const daysInMonth = monthStart.daysInMonth ?? 0;
+
+    const days = await Promise.all(
+      Array.from({ length: daysInMonth }, (_, offset) =>
+        this.buildInputDayResponse(
+          monthStart.plus({ days: offset }).toFormat('yyyy-LL-dd'),
+          timezone,
+        ),
+      ),
+    );
+
+    return {
+      startDateLocal: monthStart.toFormat('yyyy-LL-dd'),
+      endDateLocal: monthStart.endOf('month').toFormat('yyyy-LL-dd'),
+      timezone,
+      days,
+    };
+  }
+
+  async getDayContext(dateLocal: string): Promise<DayContext> {
+    const inputDay = await this.inputDayRepo.findOne({
+      where: { dateLocal },
+      relations: {
+        manualTemplate: {
+          items: {
+            slot: true,
+            product: {
+              nutritionValues: true,
+            },
+          },
+        },
+      },
+    });
+    const assignment = await this.assignmentRepo
+      .createQueryBuilder('assignment')
+      .leftJoinAndSelect('assignment.cycle', 'cycle')
+      .leftJoinAndSelect('cycle.nutritionValues', 'cycleNutritionValues')
+      .leftJoinAndSelect('cycle.daySets', 'daySet')
+      .leftJoinAndSelect('daySet.nutritionValues', 'daySetNutritionValues')
+      .leftJoinAndSelect('daySet.slots', 'slot')
+      .leftJoinAndSelect('slot.nutritionValues', 'slotNutritionValues')
+      .leftJoinAndSelect('daySet.template', 'daySetTemplate')
+      .leftJoinAndSelect('daySetTemplate.items', 'daySetTemplateItems')
+      .leftJoinAndSelect('daySetTemplateItems.slot', 'daySetTemplateItemSlot')
+      .leftJoinAndSelect('daySetTemplateItems.product', 'daySetTemplateItemProduct')
+      .leftJoinAndSelect(
+        'daySetTemplateItemProduct.nutritionValues',
+        'daySetTemplateItemNutritionValues',
+      )
+      .where('assignment.startDateLocal <= :dateLocal', { dateLocal })
+      .andWhere('assignment.endDateLocal >= :dateLocal', { dateLocal })
+      .orderBy('assignment.startDateLocal', 'DESC')
+      .addOrderBy('assignment.id', 'DESC')
+      .getOne();
+
+    if (!assignment) {
+      const manualTemplate = inputDay?.manualTemplate ?? null;
+      return {
+        inputDay: inputDay ?? null,
+        assignment: null,
+        daySet: null,
+        dayIndex: null,
+        slots: [],
+        cycleTargets: null,
+        template: manualTemplate,
+        templateSource: manualTemplate ? 'manual' : 'none',
+      };
+    }
+
+    const dayIndex = this.computeDayIndex(assignment.startDateLocal, dateLocal);
+    const activeDaySetId = CycleAggregate.resolveActiveDaySetId(
+      {
+        durationDays: assignment.cycle.durationDays ?? null,
+        durationCount: assignment.cycle.durationCount,
+        durationType: String(assignment.cycle.durationType),
+        daySetOrder: assignment.cycle.daySetOrder,
+        daySets: assignment.cycle.daySets ?? [],
+      },
+      dayIndex,
+    );
+    const activeDaySet =
+      activeDaySetId > CycleAggregate.defaultDaySetId
+        ? assignment.cycle.daySets.find((daySet) => daySet.id === activeDaySetId) ?? null
+        : null;
+    const slots = activeDaySet
+      ? [...(activeDaySet.slots ?? [])]
+          .sort((left, right) => left.sortOrder - right.sortOrder || left.id - right.id)
+          .map((slot) => this.buildSlotDescriptor(slot))
+      : [];
+
+    return {
+      inputDay: inputDay ?? null,
+      assignment,
+      daySet: activeDaySet,
+      dayIndex,
+      slots,
+      cycleTargets: this.resolveCycleTargets(assignment),
+      template: inputDay?.manualTemplate ?? activeDaySet?.template ?? null,
+      templateSource: inputDay?.manualTemplate
+        ? 'manual'
+        : activeDaySet?.template
+          ? 'daySet'
+          : 'none',
+    };
+  }
+
+  private async buildInputDayResponse(dateLocal: string, timezone: string) {
+    const context = await this.getDayContext(dateLocal);
+
+    const allItems = await this.inputDayItemRepo
+      .createQueryBuilder('item')
+      .leftJoinAndSelect('item.inputDay', 'inputDay')
+      .leftJoinAndSelect('item.slot', 'slot')
+      .leftJoinAndSelect('item.product', 'product')
+      .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
+      .leftJoinAndSelect('item.inventory', 'inventory')
+      .leftJoinAndSelect('item.templateItem', 'templateItem')
+      .where('inputDay.dateLocal = :dateLocal', { dateLocal })
+      .orderBy('item.id', 'ASC')
+      .getMany();
+
+    const orderedSlots = [...context.slots].sort(
+      (left, right) =>
+        left.sortOrder - right.sortOrder || left.title.localeCompare(right.title),
+    );
+    const slotMap = new Map<
+      string,
+      { descriptor: SlotDescriptor; items: InputDayItemSummary[] }
+    >();
+    orderedSlots.forEach((slot) => {
+      slotMap.set(slot.slotKey, {
+        descriptor: slot,
+        items: [],
+      });
+    });
+
+    const flattenedItems: InputDayItemSummary[] = [];
+    allItems.forEach((item) => {
+      const qtyNormalized = this.resolveStoredQtyNormalized(item);
+      const occurredAt = this.resolveOccurredAt(item);
+      const resolvedSlotKey = this.resolveStoredSlotKey(item);
+      const summary: InputDayItemSummary = {
+        id: item.id,
+        productId: item.product.id,
+        productName: item.product.name,
+        inventoryId: item.inventoryId ?? item.inventory?.id ?? null,
+        slotId: item.slot?.id ?? null,
+        slotKey: resolvedSlotKey,
+        qty: item.qty,
+        qtyUnit: item.qtyUnit ?? null,
+        qtyNormalized,
+        insertedAt: this.resolveDateToIsoString(item.insertedAt),
+        occurredAt: occurredAt.toISOString(),
+        templateItemId: item.templateItemId ?? item.templateItem?.id ?? null,
+        nutritionValue: this.nutritionAccumulator.computeItemNutritionValue(
+          item.product.nutritionValues,
+          qtyNormalized,
+        ),
+      };
+
+      flattenedItems.push(summary);
+
+      const matchingSlot =
+        (resolvedSlotKey ? slotMap.get(resolvedSlotKey)?.descriptor ?? null : null) ??
+        this.slotResolver.resolveForDateTime(occurredAt, orderedSlots, timezone);
+      if (matchingSlot) {
+        slotMap.get(matchingSlot.slotKey)?.items.push(summary);
+      }
+    });
+
+    const templateItems = await this.buildInputDayTemplateItems(
+      context.template,
+      allItems,
+    );
+    const pendingTemplateItems = templateItems.filter((item) => item.status === 'pending');
+    const daySetTargets = context.daySet
+      ? this.nutritionAccumulator.asNullableNutritionTotals(
+          this.nutritionAccumulator.extractNutritionTotals(context.daySet.nutritionValues),
+        )
+      : null;
+    const dayTargets = this.resolveDayTargets(context, daySetTargets);
+    const dayTargetKeys = dayTargets ? Object.keys(dayTargets) : [];
+    const dayTargetSource = this.resolveDayTargetSource(context);
+
+    const totalsBySlot = Array.from(slotMap.values()).map((entry) => {
+      const slotTargets = entry.descriptor.nutritionValue;
+      const slotAggregation = this.nutritionAccumulator.aggregateNutrition(
+        entry.items,
+        slotTargets ? Object.keys(slotTargets) : [],
+      );
+
+      return {
+        slot: entry.descriptor,
+        ...slotAggregation.totals,
+        targets: slotTargets,
+        deltaToTargets: this.nutritionAccumulator.computeDeltaToTargets(
+          slotAggregation.totals,
+          slotTargets,
+        ),
+        incompleteNutritionKeys: slotAggregation.incompleteNutritionKeys,
+      };
+    });
+
+    const dayAggregation = this.nutritionAccumulator.aggregateNutrition(
+      flattenedItems,
+      dayTargetKeys,
+    );
+    const projectedItems = [...flattenedItems, ...pendingTemplateItems];
+    const projectedTotalsBySlot = Array.from(slotMap.values()).map((entry) => {
+      const slotTargets = entry.descriptor.nutritionValue;
+      const slotItems = [
+        ...entry.items,
+        ...pendingTemplateItems.filter(
+          (templateItem) => templateItem.slotKey === entry.descriptor.slotKey,
+        ),
+      ];
+      const slotAggregation = this.nutritionAccumulator.aggregateNutrition(
+        slotItems,
+        slotTargets ? Object.keys(slotTargets) : [],
+      );
+
+      return {
+        slot: entry.descriptor,
+        ...slotAggregation.totals,
+        targets: slotTargets,
+        deltaToTargets: this.nutritionAccumulator.computeDeltaToTargets(
+          slotAggregation.totals,
+          slotTargets,
+        ),
+        incompleteNutritionKeys: slotAggregation.incompleteNutritionKeys,
+      };
+    });
+    const projectedAggregation = this.nutritionAccumulator.aggregateNutrition(
+      projectedItems,
+      dayTargetKeys,
+    );
+
+    return {
+      dateLocal,
+      timezone,
+      assignment: context.assignment
+        ? {
+            id: context.assignment.id,
+            cycleId: context.assignment.cycle.id,
+            cycleTitle: context.assignment.cycle.title,
+            startDateLocal: context.assignment.startDateLocal,
+            endDateLocal: context.assignment.endDateLocal,
+            dayIndex: context.dayIndex,
+          }
+        : null,
+      daySet: context.daySet
+        ? {
+            id: context.daySet.id,
+            title: context.daySet.title,
+            nutritionValue: daySetTargets,
+            slots: context.slots,
+          }
+        : null,
+      templateAssociation: context.template
+        ? {
+            source: context.templateSource,
+            template: {
+              id: context.template.id,
+              title: context.template.title,
+            },
+          }
+        : null,
+      templateItems,
+      items: flattenedItems,
+      totalsMacros: {
+        bySlot: totalsBySlot,
+        dayTotal: dayAggregation.totals,
+        targets: dayTargets,
+        deltaToTargets: this.nutritionAccumulator.computeDeltaToTargets(
+          dayAggregation.totals,
+          dayTargets,
+        ),
+        incompleteNutritionKeys: dayAggregation.incompleteNutritionKeys,
+        targetSource: dayTargetSource,
+      },
+      projectedTotalsMacros: context.template
+        ? {
+            bySlot: projectedTotalsBySlot,
+            dayTotal: projectedAggregation.totals,
+            targets: dayTargets,
+            deltaToTargets: this.nutritionAccumulator.computeDeltaToTargets(
+              projectedAggregation.totals,
+              dayTargets,
+            ),
+            incompleteNutritionKeys: projectedAggregation.incompleteNutritionKeys,
+            targetSource: dayTargetSource,
+          }
+        : null,
+    };
+  }
+
+  private async buildInputDayTemplateItems(
+    template: Template | null,
+    items: InputDayItem[],
+  ): Promise<InputDayTemplateItemSummary[]> {
+    if (!template) {
+      return [];
+    }
+
+    const templateItems = template.items ?? [];
+    const productIds = Array.from(new Set(templateItems.map((item) => item.product.id)));
+    const [inventories, availabilities] = await Promise.all([
+      this.inventoryStockPort.listInventories(),
+      this.inventoryStockPort.getAvailability(productIds),
+    ]);
+    const availabilityByProductId = new Map(
+      availabilities.map((availability) => [availability.productId, availability]),
+    );
+    const convertedItemByTemplateItemId = new Map<number, InputDayItem>();
+    items.forEach((item) => {
+      const templateItemId = item.templateItemId ?? item.templateItem?.id ?? null;
+      if (templateItemId === null || convertedItemByTemplateItemId.has(templateItemId)) {
+        return;
+      }
+
+      convertedItemByTemplateItemId.set(templateItemId, item);
+    });
+
+    return templateItems.map((templateItem) => {
+      const qtyNormalized = this.resolveStoredTemplateQtyNormalized(templateItem);
+      const stock =
+        availabilityByProductId.get(templateItem.product.id) ??
+        this.buildEmptyAvailability(templateItem.product.id, inventories);
+      const convertedItem = convertedItemByTemplateItemId.get(templateItem.id) ?? null;
+
+      return {
+        id: templateItem.id,
+        productId: templateItem.product.id,
+        productName: templateItem.product.name,
+        qty: templateItem.qty,
+        qtyUnit: templateItem.qtyUnit ?? null,
+        qtyNormalized,
+        slotId: templateItem.slot?.id ?? null,
+        slotKey: this.resolveStoredTemplateSlotKey(templateItem),
+        status: convertedItem ? 'converted' : 'pending',
+        convertedItemId: convertedItem?.id ?? null,
+        stockAvailability: {
+          enoughStock: stock.totalAvailableNormalized >= qtyNormalized,
+          totalAvailableNormalized: this.roundNumber(stock.totalAvailableNormalized),
+          requestedQtyNormalized: this.roundNumber(qtyNormalized),
+        },
+        stockByInventory: stock.stockByInventory.map((entry) => ({
+          ...entry,
+          enoughStock: entry.qtyAvailableNormalized >= qtyNormalized,
+        })),
+        nutritionValue: this.nutritionAccumulator.computeItemNutritionValue(
+          templateItem.product.nutritionValues,
+          qtyNormalized,
+        ),
+      };
+    });
+  }
+
+  private buildEmptyAvailability(
+    productId: number,
+    inventories: InventoryDescriptor[],
+  ): ProductStockAvailability {
+    return {
+      productId,
+      totalAvailableNormalized: 0,
+      stockByInventory: inventories.map((inventory) => ({
+        inventoryId: inventory.inventoryId,
+        inventoryName: inventory.inventoryName,
+        qtyAvailableNormalized: 0,
+      })),
+    };
+  }
+
+  private buildSlotDescriptor(slot: any): SlotDescriptor {
+    return {
+      slotId: slot.id,
+      slotKey: slot.key,
+      title: slot.title,
+      sortOrder: slot.sortOrder,
+      startTime: slot.startTime ?? null,
+      endTime: slot.endTime ?? null,
+      nutritionValue: this.nutritionAccumulator.asNullableNutritionTotals(
+        this.nutritionAccumulator.extractNutritionTotals(slot.nutritionValues),
+      ),
+    };
+  }
+
+  private resolveCycleTargets(assignment: CycleAssignment | null): NutritionTotals | null {
+    if (!assignment) {
+      return null;
+    }
+
+    return this.nutritionAccumulator.asNullableNutritionTotals(
+      this.nutritionAccumulator.extractNutritionTotals(assignment.cycle.nutritionValues),
+    );
+  }
+
+  private resolveDayTargets(
+    context: Pick<DayContext, 'daySet' | 'cycleTargets'>,
+    daySetTargets: NutritionTotals | null,
+  ): NutritionTotals | null {
+    if (context.daySet) {
+      return daySetTargets;
+    }
+
+    return context.cycleTargets;
+  }
+
+  private resolveDayTargetSource(
+    context: Pick<DayContext, 'assignment' | 'daySet'>,
+  ): DayTargetSource {
+    if (context.daySet) {
+      return 'daySet';
+    }
+
+    if (context.assignment) {
+      return 'cycle';
+    }
+
+    return 'none';
+  }
+
+  private resolveStoredQtyNormalized(item: InputDayItem): number {
+    if (item.qtyNormalized != null) {
+      return item.qtyNormalized;
+    }
+
+    return QuantityNormalizer.computeQtyNormalized(
+      {
+        id: item.product.id,
+        quantityNormalized: item.product.quantityNormalized ?? null,
+        portionCount: item.product.portionCount ?? null,
+        portionUnit: item.product.portionUnit ?? null,
+        portionQuantityNormalized: item.product.portionQuantityNormalized ?? null,
+      },
+      item.qty,
+      item.qtyUnit ?? QuantityNormalizer.defaultInputUnit(item.product.quantityUnit ?? null),
+    );
+  }
+
+  private resolveStoredTemplateQtyNormalized(item: TemplateItem): number {
+    if (item.qtyNormalized != null) {
+      return item.qtyNormalized;
+    }
+
+    return QuantityNormalizer.computeQtyNormalized(
+      {
+        id: item.product.id,
+        quantityNormalized: item.product.quantityNormalized ?? null,
+        portionCount: item.product.portionCount ?? null,
+        portionUnit: item.product.portionUnit ?? null,
+        portionQuantityNormalized: item.product.portionQuantityNormalized ?? null,
+      },
+      item.qty,
+      item.qtyUnit ?? QuantityNormalizer.defaultInputUnit(item.product.quantityUnit ?? null),
+    );
+  }
+
+  private resolveOccurredAt(item: Pick<InputDayItem, 'occurredAt' | 'insertedAt'>): Date {
+    const value = item.occurredAt ?? item.insertedAt;
+    return value instanceof Date ? value : new Date(String(value));
+  }
+
+  private resolveStoredSlotKey(item: Pick<InputDayItem, 'slot' | 'slotKey'>): string | null {
+    const resolved = item.slot?.key ?? item.slotKey ?? null;
+    return resolved?.trim().length ? resolved.trim() : null;
+  }
+
+  private resolveStoredTemplateSlotKey(
+    item: Pick<TemplateItem, 'slot' | 'slotKey'>,
+  ): string | null {
+    const resolved = item.slot?.key ?? item.slotKey ?? null;
+    return resolved?.trim().length ? resolved.trim() : null;
+  }
+
+  private resolveDateToIsoString(value: Date): string {
+    return value instanceof Date ? value.toISOString() : String(value);
+  }
+
+  private computeDayIndex(startDateLocal: string, dateLocal: string): number {
+    const start = LocalDate.parse(startDateLocal);
+    const target = LocalDate.parse(dateLocal);
+    return target.diffInDays(start);
+  }
+
+  private validateDateLocal(value: string, field: string): string {
+    try {
+      return LocalDate.parse(value).toString();
+    } catch {
+      throw new BadRequestException(
+        `${field} must be a local date in YYYY-MM-DD format`,
+      );
+    }
+  }
+
+  private roundNumber(value: number): number {
+    return Math.round(value * 100) / 100;
+  }
+}
+
+export const planningReadModelProvider = {
+  provide: PLANNING_READ_MODEL_PORT,
+  useExisting: TypeOrmPlanningReadModel,
+};
