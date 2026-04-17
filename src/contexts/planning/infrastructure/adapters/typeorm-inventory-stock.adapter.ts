@@ -8,6 +8,7 @@ import { In, Repository } from 'typeorm';
 import { Inventory } from 'src/inventory/entities/inventory.entity';
 import { InventoryProduct } from 'src/inventory/entities/inventory-product.entity';
 import {
+  BestInventoryStockMovement,
   InventoryDescriptor,
   InventoryStockMovement,
   InventoryStockPort,
@@ -97,25 +98,84 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     }
 
     const row = await this.getLockedInventoryProduct(context, movement);
-    if (
-      !QuantityNormalizer.hasEnoughStock(row.qtyOnHandNormalized, movement.qtyNormalized)
-    ) {
+    await this.consumeLockedInventoryProduct(context, row, movement);
+  }
+
+  async consumeBest(
+    context: TransactionContext,
+    movement: BestInventoryStockMovement,
+  ): Promise<number> {
+    const inventoryIds = Array.from(
+      new Set(movement.inventoryIds.filter((inventoryId) => Number.isInteger(inventoryId) && inventoryId > 0)),
+    );
+    if (!inventoryIds.length) {
+      throw new BadRequestException('inventoryIds must contain at least one inventory');
+    }
+
+    const rows = await asTypeOrmEntityManager(context)
+      .getRepository(InventoryProduct)
+      .createQueryBuilder('inventoryProduct')
+      .setLock('pessimistic_write')
+      .where('inventoryProduct.productId = :productId', {
+        productId: movement.productId,
+      })
+      .andWhere('inventoryProduct.inventoryId IN (:...inventoryIds)', {
+        inventoryIds,
+      })
+      .getMany();
+
+    const rowByInventoryId = new Map(rows.map((row) => [row.inventoryId, row] as const));
+    const preferredInventoryId =
+      typeof movement.preferredInventoryId === 'number' &&
+      inventoryIds.includes(movement.preferredInventoryId)
+        ? movement.preferredInventoryId
+        : null;
+
+    if (preferredInventoryId !== null) {
+      const preferredRow = rowByInventoryId.get(preferredInventoryId) ?? null;
+      if (
+        preferredRow &&
+        QuantityNormalizer.hasEnoughStock(
+          preferredRow.qtyOnHandNormalized,
+          movement.qtyNormalized,
+        )
+      ) {
+        await this.consumeLockedInventoryProduct(context, preferredRow, {
+          inventoryId: preferredInventoryId,
+          productId: movement.productId,
+          productQuantityNormalized: movement.productQuantityNormalized,
+          qtyNormalized: movement.qtyNormalized,
+        });
+        return preferredInventoryId;
+      }
+    }
+
+    const eligibleRow = rows
+      .filter((row) =>
+        QuantityNormalizer.hasEnoughStock(row.qtyOnHandNormalized, movement.qtyNormalized),
+      )
+      .sort((left, right) => {
+        const byStock = right.qtyOnHandNormalized - left.qtyOnHandNormalized;
+        if (byStock !== 0) {
+          return byStock;
+        }
+
+        return left.inventoryId - right.inventoryId;
+      })[0];
+
+    if (!eligibleRow) {
       throw new BadRequestException(
-        `Not enough stock in inventory #${movement.inventoryId} for product #${movement.productId}`,
+        `Not enough stock in selected inventories for product #${movement.productId}`,
       );
     }
 
-    row.qtyOnHandNormalized = QuantityNormalizer.clampNearZero(
-      row.qtyOnHandNormalized - movement.qtyNormalized,
-    );
-    row.qtyOnHandInUnits = QuantityNormalizer.clampNearZero(
-      row.qtyOnHandInUnits -
-        this.toProductUnits({
-          id: movement.productId,
-          quantityNormalized: movement.productQuantityNormalized,
-        }, movement.qtyNormalized),
-    );
-    await asTypeOrmEntityManager(context).getRepository(InventoryProduct).save(row);
+    await this.consumeLockedInventoryProduct(context, eligibleRow, {
+      inventoryId: eligibleRow.inventoryId,
+      productId: movement.productId,
+      productQuantityNormalized: movement.productQuantityNormalized,
+      qtyNormalized: movement.qtyNormalized,
+    });
+    return eligibleRow.inventoryId;
   }
 
   async restore(
@@ -163,6 +223,35 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     }
 
     return stockRow;
+  }
+
+  private async consumeLockedInventoryProduct(
+    context: TransactionContext,
+    row: InventoryProduct,
+    movement: InventoryStockMovement,
+  ): Promise<void> {
+    if (
+      !QuantityNormalizer.hasEnoughStock(row.qtyOnHandNormalized, movement.qtyNormalized)
+    ) {
+      throw new BadRequestException(
+        `Not enough stock in inventory #${movement.inventoryId} for product #${movement.productId}`,
+      );
+    }
+
+    row.qtyOnHandNormalized = QuantityNormalizer.clampNearZero(
+      row.qtyOnHandNormalized - movement.qtyNormalized,
+    );
+    row.qtyOnHandInUnits = QuantityNormalizer.clampNearZero(
+      row.qtyOnHandInUnits -
+        this.toProductUnits(
+          {
+            id: movement.productId,
+            quantityNormalized: movement.productQuantityNormalized,
+          },
+          movement.qtyNormalized,
+        ),
+    );
+    await asTypeOrmEntityManager(context).getRepository(InventoryProduct).save(row);
   }
 
   private toProductUnits(

@@ -4,8 +4,10 @@ import { NutritionReference } from 'src/nutrition-value/enums/nutrition-referenc
 import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
 import { PortionUnit } from 'src/product/enums/portion-unit.enum';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
+import { QuantityUnit } from 'src/product/enums/quantity-unit.enum';
 import { InputDayService } from './input-day.service';
 import { TypeOrmPlanningReadModel } from 'src/contexts/planning/infrastructure/read-models/typeorm-planning-read-model';
+import { TypeOrmTransactionContext } from 'src/shared/infrastructure/typeorm/typeorm-transaction-context';
 
 describe('InputDayService', () => {
   let service: InputDayService;
@@ -365,6 +367,196 @@ describe('InputDayService', () => {
     expect(response.totalsMacros.bySlot).toHaveLength(1);
   });
 
+  it('should choose one persisted inventory from inventoryIds when creating an item', async () => {
+    const inputDayRepo = {
+      findOne: jest.fn().mockResolvedValue({ id: 12, dateLocal: '2026-02-16' }),
+    };
+    const inputDayItemRepo = {
+      create: jest.fn((value) => value),
+      save: jest.fn().mockResolvedValue({ id: 44 }),
+    };
+    const inventoryRepo = {
+      find: jest.fn().mockResolvedValue([
+        { id: 4, name: 'Main' },
+        { id: 5, name: 'Backup' },
+      ]),
+    };
+    const manager = {
+      getRepository: jest.fn((entity: { name?: string }) => {
+        if (entity?.name === 'InputDay') {
+          return inputDayRepo;
+        }
+        if (entity?.name === 'InputDayItem') {
+          return inputDayItemRepo;
+        }
+        if (entity?.name === 'Inventory') {
+          return inventoryRepo;
+        }
+        throw new Error(`Unexpected repository ${entity?.name}`);
+      }),
+    };
+    const consumeBest = jest.fn().mockResolvedValue(5);
+
+    service = createService({
+      unitOfWork: {
+        execute: jest.fn(async (work: (context: unknown) => unknown) =>
+          work(new TypeOrmTransactionContext(manager as never)),
+        ),
+      },
+      catalogProductPort: {
+        findById: jest.fn().mockResolvedValue({
+          id: 10,
+          name: 'Chicken',
+          quantityNormalized: 200,
+          quantityUnit: 'g',
+          portionCount: 4,
+          portionUnit: PortionUnit.SLICE,
+          portionQuantityNormalized: 50,
+          nutritionValues: [],
+        }),
+      },
+      inventoryStockPort: {
+        consumeBest,
+      },
+    });
+    jest.spyOn((service as any).planningReadModel, 'getDayContext').mockResolvedValue({
+      inputDay: null,
+      assignment: null,
+      daySet: null,
+      dayIndex: null,
+      slots: [],
+      cycleTargets: null,
+      template: null,
+      templateSource: 'none',
+    });
+    jest.spyOn(service as any, 'findItemOrFail').mockResolvedValue({ id: 44, inventoryId: 5 });
+
+    const created = await service.createItem('2026-02-16', {
+      productId: 10,
+      inventoryIds: [4, 5],
+      qty: 120,
+      qtyUnit: ProductQuantityInputUnit.G,
+    });
+
+    expect(consumeBest).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        inventoryIds: [4, 5],
+        productId: 10,
+      }),
+    );
+    expect(inputDayItemRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inventoryId: 5,
+      }),
+    );
+    expect(created).toEqual({ id: 44, inventoryId: 5 });
+  });
+
+  it('should keep the current inventory as preferred during update when it is still allowed', async () => {
+    const item = {
+      id: 44,
+      inputDay: { id: 12, dateLocal: '2026-02-16' },
+      product: buildProduct({
+        id: 10,
+        name: 'Chicken',
+        quantityUnit: QuantityUnit.G,
+        nutritionValues: [],
+      }),
+      inventoryId: 4,
+      inventory: { id: 4, name: 'Main' },
+      qty: 120,
+      qtyUnit: ProductQuantityInputUnit.G,
+      qtyNormalized: 120,
+      slot: null,
+      slotKey: null,
+      occurredAt: new Date('2026-02-16T08:15:00.000Z'),
+      insertedAt: new Date('2026-02-16T08:20:00.000Z'),
+      templateItem: null,
+    };
+    const query = {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(item),
+    };
+    const inputDayItemRepo = {
+      createQueryBuilder: jest.fn().mockReturnValue(query),
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
+    const inventoryRepo = {
+      find: jest.fn().mockResolvedValue([
+        { id: 4, name: 'Main' },
+        { id: 5, name: 'Backup' },
+      ]),
+    };
+    const manager = {
+      getRepository: jest.fn((entity: { name?: string }) => {
+        if (entity?.name === 'InputDayItem') {
+          return inputDayItemRepo;
+        }
+        if (entity?.name === 'Inventory') {
+          return inventoryRepo;
+        }
+        if (entity?.name === 'Slot') {
+          return { findOne: jest.fn() };
+        }
+        if (entity?.name === 'InputDay') {
+          return { findOne: jest.fn() };
+        }
+        throw new Error(`Unexpected repository ${entity?.name}`);
+      }),
+    };
+    const restore = jest.fn().mockResolvedValue(undefined);
+    const consumeBest = jest.fn().mockResolvedValue(4);
+
+    service = createService({
+      unitOfWork: {
+        execute: jest.fn(async (work: (context: unknown) => unknown) =>
+          work(new TypeOrmTransactionContext(manager as never)),
+        ),
+      },
+      inventoryStockPort: {
+        restore,
+        consumeBest,
+      },
+    });
+    jest.spyOn((service as any).planningReadModel, 'getDayContext').mockResolvedValue({
+      inputDay: item.inputDay,
+      assignment: null,
+      daySet: null,
+      dayIndex: null,
+      slots: [],
+      cycleTargets: null,
+      template: null,
+      templateSource: 'none',
+    });
+
+    const updated = await service.updateItem('2026-02-16', 44, {
+      inventoryIds: [4, 5],
+      productId: 10,
+      qty: 100,
+      qtyUnit: ProductQuantityInputUnit.G,
+    });
+
+    expect(restore).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        inventoryId: 4,
+        productId: 10,
+      }),
+    );
+    expect(consumeBest).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        inventoryIds: [4, 5],
+        preferredInventoryId: 4,
+        productId: 10,
+      }),
+    );
+    expect(updated.inventoryId).toBe(4);
+  });
+
   function createAssignmentQueryBuilder(assignment: unknown) {
     return {
       leftJoinAndSelect: jest.fn().mockReturnThis(),
@@ -415,6 +607,7 @@ describe('InputDayService', () => {
       listInventories: jest.fn().mockResolvedValue([]),
       getAvailability: jest.fn().mockResolvedValue([]),
       consume: jest.fn(),
+      consumeBest: jest.fn(),
       restore: jest.fn(),
       ...(overrides.inventoryStockPort ?? {}),
     };

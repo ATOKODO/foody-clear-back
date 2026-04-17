@@ -84,6 +84,93 @@ describe('TypeOrmInventoryStockAdapter', () => {
     expect(save).toHaveBeenCalledWith(row);
   });
 
+  it('should choose the inventory with the best stock when consuming across candidates', async () => {
+    const rows = [
+      {
+        inventoryId: 1,
+        qtyOnHandNormalized: 80,
+        qtyOnHandInUnits: 0.8,
+      },
+      {
+        inventoryId: 2,
+        qtyOnHandNormalized: 140,
+        qtyOnHandInUnits: 1.4,
+      },
+    ];
+    const query = {
+      setLock: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(rows),
+    };
+    const save = jest.fn().mockResolvedValue(undefined);
+    const manager = {
+      getRepository: jest.fn().mockReturnValue({
+        createQueryBuilder: jest.fn().mockReturnValue(query),
+        save,
+      }),
+    };
+    const adapter = new TypeOrmInventoryStockAdapter({} as never, {} as never);
+
+    const chosenInventoryId = await adapter.consumeBest(
+      new TypeOrmTransactionContext(manager as never),
+      {
+        inventoryIds: [1, 2],
+        productId: 9,
+        productQuantityNormalized: 100,
+        qtyNormalized: 100,
+      },
+    );
+
+    expect(chosenInventoryId).toBe(2);
+    expect(rows[1].qtyOnHandNormalized).toBe(40);
+    expect(save).toHaveBeenCalledWith(rows[1]);
+  });
+
+  it('should keep the preferred inventory when it has enough stock', async () => {
+    const rows = [
+      {
+        inventoryId: 1,
+        qtyOnHandNormalized: 120,
+        qtyOnHandInUnits: 1.2,
+      },
+      {
+        inventoryId: 2,
+        qtyOnHandNormalized: 180,
+        qtyOnHandInUnits: 1.8,
+      },
+    ];
+    const query = {
+      setLock: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(rows),
+    };
+    const save = jest.fn().mockResolvedValue(undefined);
+    const manager = {
+      getRepository: jest.fn().mockReturnValue({
+        createQueryBuilder: jest.fn().mockReturnValue(query),
+        save,
+      }),
+    };
+    const adapter = new TypeOrmInventoryStockAdapter({} as never, {} as never);
+
+    const chosenInventoryId = await adapter.consumeBest(
+      new TypeOrmTransactionContext(manager as never),
+      {
+        inventoryIds: [1, 2],
+        preferredInventoryId: 1,
+        productId: 9,
+        productQuantityNormalized: 100,
+        qtyNormalized: 100,
+      },
+    );
+
+    expect(chosenInventoryId).toBe(1);
+    expect(rows[0].qtyOnHandNormalized).toBe(20);
+    expect(save).toHaveBeenCalledWith(rows[0]);
+  });
+
   it('should fail when the stock row does not exist', async () => {
     const query = {
       setLock: jest.fn().mockReturnThis(),
