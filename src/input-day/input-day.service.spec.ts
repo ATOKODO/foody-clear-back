@@ -24,7 +24,7 @@ describe('InputDayService', () => {
     service = createService();
   });
 
-  it('should keep only the template slot key when the active DaySet has no slots', () => {
+  it('should resolve no slot when the active DaySet has no slots', () => {
     const resolved = (service as any).resolveTemplateSlotForContext(
       {
         slot: { id: 1, key: 'morning', startTime: null },
@@ -38,6 +38,39 @@ describe('InputDayService', () => {
     );
 
     expect(resolved).toBeNull();
+  });
+
+  it('should resolve no slot when the template slot is absent from the active DaySet', () => {
+    const resolved = (service as any).resolveTemplateSlotForContext(
+      {
+        slot: { id: 2, key: 'noon', startTime: '12:00:00' },
+        slotKey: 'noon',
+      },
+      {
+        daySet: {
+          slots: [{ id: 11, key: 'breakfast', startTime: '08:00:00' }],
+        },
+      },
+    );
+
+    expect(resolved).toBeNull();
+  });
+
+  it('should not keep the template slot key when the active DaySet has no matching slot', () => {
+    const slotKey = (service as any).resolveTemplateSlotKeyForContext(
+      {
+        slot: { id: 2, key: 'noon', startTime: '12:00:00' },
+        slotKey: 'noon',
+      },
+      {
+        daySet: {
+          slots: [{ id: 11, key: 'breakfast', startTime: '08:00:00' }],
+        },
+      },
+      null,
+    );
+
+    expect(slotKey).toBeNull();
   });
 
   it('should remap a template slot to the active DaySet slot by key', () => {

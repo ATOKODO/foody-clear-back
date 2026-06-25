@@ -315,8 +315,11 @@ export class InputDayService implements InputDayCommandsPort {
         templateItem,
         dayContext,
       );
-      const resolvedSlotKey =
-        resolvedSlot?.key ?? this.resolveStoredTemplateSlotKey(templateItem);
+      const resolvedSlotKey = this.resolveTemplateSlotKeyForContext(
+        templateItem,
+        dayContext,
+        resolvedSlot,
+      );
       const slotInput = {
         productId: templateItem.product.id,
         inventoryId,
@@ -1209,6 +1212,18 @@ export class InputDayService implements InputDayCommandsPort {
     return resolved?.trim().length ? resolved.trim() : null;
   }
 
+  private resolveTemplateSlotKeyForContext(
+    templateItem: TemplateItem,
+    context: Pick<DayContext, 'daySet'>,
+    resolvedSlot: Slot | null,
+  ): string | null {
+    if (context.daySet) {
+      return resolvedSlot?.key ?? null;
+    }
+
+    return resolvedSlot?.key ?? this.resolveStoredTemplateSlotKey(templateItem);
+  }
+
   private resolveTemplateSlotForContext(
     templateItem: TemplateItem,
     context: Pick<DayContext, 'daySet'>,
@@ -1238,12 +1253,6 @@ export class InputDayService implements InputDayCommandsPort {
       if (matchingSlotKey) {
         return matchingSlotKey;
       }
-    }
-
-    if (storedSlot) {
-      throw new BadRequestException(
-        `Template slot ${storedSlot.id} does not belong to the active DaySet and no slot matches key ${slotKey ?? '-'}`,
-      );
     }
 
     return null;
