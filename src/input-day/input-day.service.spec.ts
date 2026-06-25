@@ -24,6 +24,42 @@ describe('InputDayService', () => {
     service = createService();
   });
 
+  it('should keep only the template slot key when the active DaySet has no slots', () => {
+    const resolved = (service as any).resolveTemplateSlotForContext(
+      {
+        slot: { id: 1, key: 'morning', startTime: null },
+        slotKey: 'morning',
+      },
+      {
+        daySet: {
+          slots: [],
+        },
+      },
+    );
+
+    expect(resolved).toBeNull();
+  });
+
+  it('should remap a template slot to the active DaySet slot by key', () => {
+    const resolved = (service as any).resolveTemplateSlotForContext(
+      {
+        slot: { id: 1, key: 'breakfast', startTime: '07:00:00' },
+        slotKey: null,
+      },
+      {
+        daySet: {
+          slots: [{ id: 11, key: 'breakfast', startTime: '08:00:00' }],
+        },
+      },
+    );
+
+    expect(resolved).toEqual({
+      id: 11,
+      key: 'breakfast',
+      startTime: '08:00:00',
+    });
+  });
+
   it('should keep portion conversion working with stored portionQuantityNormalized', () => {
     const qtyNormalized = (service as any).computeQtyNormalized(
       buildProduct(),
@@ -58,7 +94,10 @@ describe('InputDayService', () => {
         totalsMacros: null,
       }));
 
-    const response = (await service.getInputMonth('2026-02-18', 'Europe/Paris')) as {
+    const response = (await service.getInputMonth(
+      '2026-02-18',
+      'Europe/Paris',
+    )) as {
       startDateLocal: string;
       endDateLocal: string;
       timezone: string;
@@ -71,8 +110,16 @@ describe('InputDayService', () => {
     expect(response.days).toHaveLength(28);
     expect(response.days[0].dateLocal).toBe('2026-02-01');
     expect(response.days[27].dateLocal).toBe('2026-02-28');
-    expect(buildInputDayResponse).toHaveBeenNthCalledWith(1, '2026-02-01', 'Europe/Paris');
-    expect(buildInputDayResponse).toHaveBeenNthCalledWith(28, '2026-02-28', 'Europe/Paris');
+    expect(buildInputDayResponse).toHaveBeenNthCalledWith(
+      1,
+      '2026-02-01',
+      'Europe/Paris',
+    );
+    expect(buildInputDayResponse).toHaveBeenNthCalledWith(
+      28,
+      '2026-02-28',
+      'Europe/Paris',
+    );
   });
 
   it('should fall back to insertedAt when occurredAt is missing', () => {
@@ -141,11 +188,9 @@ describe('InputDayService', () => {
     const result = await (service as any).findItemOrFail(6, manager, true);
 
     expect(result).toEqual({ id: 6 });
-    expect(query.setLock).toHaveBeenCalledWith(
-      'pessimistic_write',
-      undefined,
-      ['item'],
-    );
+    expect(query.setLock).toHaveBeenCalledWith('pessimistic_write', undefined, [
+      'item',
+    ]);
   });
 
   it('should return no active day set when the timeline slot is the cycle default', async () => {
@@ -179,7 +224,9 @@ describe('InputDayService', () => {
     });
 
     service = createService({
-      assignmentRepo: { createQueryBuilder: jest.fn().mockReturnValue(assignmentQuery) },
+      assignmentRepo: {
+        createQueryBuilder: jest.fn().mockReturnValue(assignmentQuery),
+      },
     });
 
     const context = await (service as any).getDayContext('2026-03-03');
@@ -225,7 +272,9 @@ describe('InputDayService', () => {
     });
 
     service = createService({
-      assignmentRepo: { createQueryBuilder: jest.fn().mockReturnValue(assignmentQuery) },
+      assignmentRepo: {
+        createQueryBuilder: jest.fn().mockReturnValue(assignmentQuery),
+      },
     });
 
     const context = await (service as any).getDayContext('2026-03-04');
@@ -243,29 +292,33 @@ describe('InputDayService', () => {
   it('should return cycle targets when no day set is active for the current day', async () => {
     service = createService({
       inputDayItemRepo: {
-        createQueryBuilder: jest.fn().mockReturnValue(createItemsQueryBuilder()),
+        createQueryBuilder: jest
+          .fn()
+          .mockReturnValue(createItemsQueryBuilder()),
       },
     });
 
-    jest.spyOn((service as any).planningReadModel, 'getDayContext').mockResolvedValue({
-      assignment: {
-        id: 7,
-        startDateLocal: '2026-03-01',
-        endDateLocal: '2026-03-07',
-        cycle: {
-          id: 4,
-          title: 'Seche',
+    jest
+      .spyOn((service as any).planningReadModel, 'getDayContext')
+      .mockResolvedValue({
+        assignment: {
+          id: 7,
+          startDateLocal: '2026-03-01',
+          endDateLocal: '2026-03-07',
+          cycle: {
+            id: 4,
+            title: 'Seche',
+          },
         },
-      },
-      daySet: null,
-      dayIndex: 4,
-      slots: [],
-      cycleTargets: {
-        proteins: 180,
-        carbs: 120,
-        lipids: 60,
-      },
-    });
+        daySet: null,
+        dayIndex: 4,
+        slots: [],
+        cycleTargets: {
+          proteins: 180,
+          carbs: 120,
+          lipids: 60,
+        },
+      });
 
     const response = await (service as any).buildInputDayResponse(
       '2026-03-05',
@@ -285,49 +338,53 @@ describe('InputDayService', () => {
   it('should keep day set targets and slots when a day set is active', async () => {
     service = createService({
       inputDayItemRepo: {
-        createQueryBuilder: jest.fn().mockReturnValue(createItemsQueryBuilder()),
+        createQueryBuilder: jest
+          .fn()
+          .mockReturnValue(createItemsQueryBuilder()),
       },
     });
 
-    jest.spyOn((service as any).planningReadModel, 'getDayContext').mockResolvedValue({
-      assignment: {
-        id: 8,
-        startDateLocal: '2026-03-01',
-        endDateLocal: '2026-03-07',
-        cycle: {
-          id: 5,
-          title: 'Masse',
-        },
-      },
-      daySet: {
-        id: 3,
-        title: 'Training',
-        nutritionValues: [
-          nutritionValue(NutritionKey.PROTEIN, 150),
-          nutritionValue(NutritionKey.CARBOHYDRATE, 130),
-          nutritionValue(NutritionKey.FAT, 55),
-        ],
-      },
-      dayIndex: 1,
-      slots: [
-        {
-          slotId: 11,
-          slotKey: 'breakfast',
-          title: 'Breakfast',
-          sortOrder: 1,
-          startTime: '08:00:00',
-          endTime: '09:00:00',
-          nutritionValue: {
-            proteins: 50,
+    jest
+      .spyOn((service as any).planningReadModel, 'getDayContext')
+      .mockResolvedValue({
+        assignment: {
+          id: 8,
+          startDateLocal: '2026-03-01',
+          endDateLocal: '2026-03-07',
+          cycle: {
+            id: 5,
+            title: 'Masse',
           },
         },
-      ],
-      cycleTargets: {
-        proteins: 180,
-        carbs: 120,
-        lipids: 60,
-      },
-    });
+        daySet: {
+          id: 3,
+          title: 'Training',
+          nutritionValues: [
+            nutritionValue(NutritionKey.PROTEIN, 150),
+            nutritionValue(NutritionKey.CARBOHYDRATE, 130),
+            nutritionValue(NutritionKey.FAT, 55),
+          ],
+        },
+        dayIndex: 1,
+        slots: [
+          {
+            slotId: 11,
+            slotKey: 'breakfast',
+            title: 'Breakfast',
+            sortOrder: 1,
+            startTime: '08:00:00',
+            endTime: '09:00:00',
+            nutritionValue: {
+              proteins: 50,
+            },
+          },
+        ],
+        cycleTargets: {
+          proteins: 180,
+          carbs: 120,
+          lipids: 60,
+        },
+      });
 
     const response = await (service as any).buildInputDayResponse(
       '2026-03-02',
@@ -419,18 +476,22 @@ describe('InputDayService', () => {
       ...(overrides.inventoryStockPort ?? {}),
     };
     const planningReadModel = new TypeOrmPlanningReadModel(
-      ({
+      {
         findOne: jest.fn().mockResolvedValue(null),
         ...(overrides.inputDayRepo ?? {}),
-      }) as never,
-      ({
-        createQueryBuilder: jest.fn().mockReturnValue(createInputDayQueryBuilder()),
+      } as never,
+      {
+        createQueryBuilder: jest
+          .fn()
+          .mockReturnValue(createInputDayQueryBuilder()),
         ...(overrides.inputDayItemRepo ?? {}),
-      }) as never,
-      ({
-        createQueryBuilder: jest.fn().mockReturnValue(createAssignmentQueryBuilder(null)),
+      } as never,
+      {
+        createQueryBuilder: jest
+          .fn()
+          .mockReturnValue(createAssignmentQueryBuilder(null)),
         ...(overrides.assignmentRepo ?? {}),
-      }) as never,
+      } as never,
       inventoryStockPort as never,
     );
 
@@ -446,36 +507,40 @@ describe('InputDayService', () => {
       }) as never,
       inventoryStockPort as never,
       planningReadModel as never,
-      ({
+      {
         findOne: jest.fn().mockResolvedValue(null),
         save: jest.fn(),
         create: jest.fn(),
         ...(overrides.inputDayRepo ?? {}),
-      }) as never,
-      ({
-        createQueryBuilder: jest.fn().mockReturnValue(createInputDayQueryBuilder()),
+      } as never,
+      {
+        createQueryBuilder: jest
+          .fn()
+          .mockReturnValue(createInputDayQueryBuilder()),
         ...(overrides.inputDayItemRepo ?? {}),
-      }) as never,
-      ({
-        createQueryBuilder: jest.fn().mockReturnValue(createAssignmentQueryBuilder(null)),
+      } as never,
+      {
+        createQueryBuilder: jest
+          .fn()
+          .mockReturnValue(createAssignmentQueryBuilder(null)),
         ...(overrides.assignmentRepo ?? {}),
-      }) as never,
-      ({
+      } as never,
+      {
         find: jest.fn().mockResolvedValue([]),
         ...(overrides.inventoryRepo ?? {}),
-      }) as never,
-      ({
+      } as never,
+      {
         find: jest.fn().mockResolvedValue([]),
         ...(overrides.inventoryProductRepo ?? {}),
-      }) as never,
-      ({
+      } as never,
+      {
         findOne: jest.fn().mockResolvedValue(null),
         ...(overrides.templateRepo ?? {}),
-      }) as never,
-      ({
+      } as never,
+      {
         findOne: jest.fn().mockResolvedValue(null),
         ...(overrides.templateItemRepo ?? {}),
-      }) as never,
+      } as never,
     );
   }
 
