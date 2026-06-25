@@ -9,6 +9,7 @@ import {
 import { DaySet } from '../../day-set/entities/day-set.entity';
 import { CycleAssignment } from '../../cycle-assignment/entities/cycle-assignment.entity';
 import { NutritionValue } from '../../nutrition-value/entities/nutrition-value.entity';
+import { Slot } from '../../slot/entities/slot.entity';
 
 export enum CycleDurationType {
   JOUR = 'jour',
@@ -65,6 +66,10 @@ export class Cycle {
 
   @Column('int', { array: true, default: '{}' })
   daySetOrder: number[];
+
+  @ManyToMany(() => Slot, { eager: true })
+  @JoinTable({ name: 'cycle_default_slots' })
+  slots: Slot[];
 
   @OneToMany(() => CycleAssignment, (assignment) => assignment.cycle)
   assignments: CycleAssignment[];

@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { CycleService } from './cycle.service';
 import { Cycle, CycleColor, CycleDurationType } from './entities/cycle.entity';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
+import { Slot } from 'src/slot/entities/slot.entity';
 import {
   CycleAssignmentGapMode,
   CycleAssignmentRescheduleScope,
@@ -21,6 +22,9 @@ describe('CycleService', () => {
     delete: jest.Mock;
   };
   let daySetRepo: {
+    findBy: jest.Mock;
+  };
+  let slotRepo: {
     findBy: jest.Mock;
   };
   let dataSource: {
@@ -50,6 +54,9 @@ describe('CycleService', () => {
     daySetRepo = {
       findBy: jest.fn(),
     };
+    slotRepo = {
+      findBy: jest.fn(),
+    };
 
     transactionCycleRepo = {
       findOne: jest.fn(),
@@ -76,8 +83,9 @@ describe('CycleService', () => {
     };
 
     dataSource = {
-      transaction: jest.fn((callback: (manager: typeof transactionManager) => unknown) =>
-        callback(transactionManager),
+      transaction: jest.fn(
+        (callback: (manager: typeof transactionManager) => unknown) =>
+          callback(transactionManager),
       ),
     };
 
@@ -96,6 +104,10 @@ describe('CycleService', () => {
           provide: getRepositoryToken(DaySet),
           useValue: daySetRepo,
         },
+        {
+          provide: getRepositoryToken(Slot),
+          useValue: slotRepo,
+        },
       ],
     }).compile();
 
@@ -104,6 +116,48 @@ describe('CycleService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  it('creates a cycle with selected default slots', async () => {
+    const slots = [
+      { id: 11, key: 'breakfast', title: 'Petit dejeuner', sortOrder: 1 },
+      { id: 12, key: 'lunch', title: 'Dejeuner', sortOrder: 2 },
+    ] as Slot[];
+    slotRepo.findBy.mockResolvedValue(slots);
+    cycleRepo.create.mockImplementation((value) => value);
+    cycleRepo.save.mockImplementation((value) =>
+      Promise.resolve({ id: 1, ...value }),
+    );
+
+    const result = await service.create({
+      title: 'Cycle slots',
+      color: CycleColor.BLUE,
+      durationDays: 7,
+      slotIds: [11, 12],
+    });
+
+    expect(slotRepo.findBy).toHaveBeenCalled();
+    expect(cycleRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ slots }),
+    );
+    expect(result.slots).toEqual(slots);
+  });
+
+  it('rejects unknown default cycle slots', async () => {
+    slotRepo.findBy.mockResolvedValue([
+      { id: 11, key: 'breakfast', title: 'Petit dejeuner', sortOrder: 1 },
+    ]);
+
+    await expect(
+      service.create({
+        title: 'Cycle slots',
+        color: CycleColor.BLUE,
+        durationDays: 7,
+        slotIds: [11, 99],
+      }),
+    ).rejects.toThrow(
+      new BadRequestException('slotIds contains unknown slot ids'),
+    );
   });
 
   it('creates a cycle with a full daySetOrder timeline and canonical duration fields', async () => {
@@ -123,6 +177,9 @@ describe('CycleService', () => {
       durationCount: 1,
       durationType: CycleDurationType.SEMAINE,
       daySets: [orderedDaySets[1], orderedDaySets[0]],
+      slots: [],
+      nutritionValues: [],
+      assignments: [],
     } as Cycle;
 
     daySetRepo.findBy.mockResolvedValue(orderedDaySets);
@@ -136,6 +193,7 @@ describe('CycleService', () => {
       durationCount: 1,
       durationType: CycleDurationType.SEMAINE,
       daySets: [orderedDaySets[1], orderedDaySets[0]],
+      slots: [],
     });
     expect(result.durationDays).toBe(7);
     expect(result.durationCount).toBe(1);
@@ -151,7 +209,9 @@ describe('CycleService', () => {
         color: CycleColor.RED,
         durationDays: 0,
       } as Partial<Cycle> as never),
-    ).rejects.toThrow(new BadRequestException('durationDays must be an integer >= 1'));
+    ).rejects.toThrow(
+      new BadRequestException('durationDays must be an integer >= 1'),
+    );
   });
 
   it('rejects duplicate day set ids', async () => {
@@ -177,7 +237,9 @@ describe('CycleService', () => {
         durationDays: 4,
         daySetOrder: [0, 1, 0, 2],
       } as Partial<Cycle> as never),
-    ).rejects.toThrow(new BadRequestException('daySetOrder contains unknown day set ids'));
+    ).rejects.toThrow(
+      new BadRequestException('daySetOrder contains unknown day set ids'),
+    );
   });
 
   it('rejects daySetOrder longer than durationDays', async () => {
@@ -226,6 +288,7 @@ describe('CycleService', () => {
       durationType: CycleDurationType.JOUR,
       daySets: orderedDaySets,
       daySetOrder: [2, 4, 0, 0, 0],
+      slots: [],
     });
     expect(result.daySetOrder).toEqual([2, 4, 0, 0, 0]);
   });
@@ -240,7 +303,9 @@ describe('CycleService', () => {
         daySetOrder: [0, 2, 0, 1, 0],
       }),
     ).rejects.toThrow(
-      new BadRequestException('daySetIds must match daySetOrder when both are provided'),
+      new BadRequestException(
+        'daySetIds must match daySetOrder when both are provided',
+      ),
     );
   });
 
@@ -263,7 +328,9 @@ describe('CycleService', () => {
         durationDays: 5,
       }),
     ).rejects.toThrow(
-      new BadRequestException('daySetOrder cannot place day sets beyond durationDays'),
+      new BadRequestException(
+        'daySetOrder cannot place day sets beyond durationDays',
+      ),
     );
   });
 
@@ -277,6 +344,7 @@ describe('CycleService', () => {
       durationType: CycleDurationType.SEMAINE,
       daySetOrder: [0, 0, 0, 0, 0, 0, 0],
       daySets: [],
+      slots: [],
       nutritionValues: [],
       assignments: [],
     } as Cycle;
@@ -450,7 +518,9 @@ describe('CycleService', () => {
     expect(result.durationDays).toBe(14);
     expect(result.durationCount).toBe(2);
     expect(result.durationType).toBe(CycleDurationType.SEMAINE);
-    expect(result.daySetOrder).toEqual([9, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(result.daySetOrder).toEqual([
+      9, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
     expect(result.daySets.map((daySet) => daySet.id)).toEqual([9, 3]);
   });
 

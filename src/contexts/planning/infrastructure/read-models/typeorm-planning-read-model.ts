@@ -181,6 +181,11 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       .createQueryBuilder('assignment')
       .leftJoinAndSelect('assignment.cycle', 'cycle')
       .leftJoinAndSelect('cycle.nutritionValues', 'cycleNutritionValues')
+      .leftJoinAndSelect('cycle.slots', 'cycleDefaultSlot')
+      .leftJoinAndSelect(
+        'cycleDefaultSlot.nutritionValues',
+        'cycleDefaultSlotNutritionValues',
+      )
       .leftJoinAndSelect('cycle.daySets', 'daySet')
       .leftJoinAndSelect('daySet.nutritionValues', 'daySetNutritionValues')
       .leftJoinAndSelect('daySet.slots', 'slot')
@@ -233,14 +238,12 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
             (daySet) => daySet.id === activeDaySetId,
           ) ?? null)
         : null;
-    const slots = activeDaySet
-      ? [...(activeDaySet.slots ?? [])]
-          .sort(
-            (left, right) =>
-              left.sortOrder - right.sortOrder || left.id - right.id,
-          )
-          .map((slot) => this.buildSlotDescriptor(slot))
-      : [];
+    const contextSlots = activeDaySet?.slots ?? assignment.cycle.slots ?? [];
+    const slots = [...contextSlots]
+      .sort(
+        (left, right) => left.sortOrder - right.sortOrder || left.id - right.id,
+      )
+      .map((slot) => this.buildSlotDescriptor(slot));
 
     return {
       inputDay: inputDay ?? null,

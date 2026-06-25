@@ -1,9 +1,14 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DateTime } from 'luxon';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
+import { Slot } from 'src/slot/entities/slot.entity';
 import { CreateCycleDto } from './dto/create-cycle.dto';
 import {
   CycleAssignmentGapMode,
@@ -43,6 +48,9 @@ export class CycleService {
 
     @InjectRepository(DaySet)
     private readonly daySetRepo: Repository<DaySet>,
+
+    @InjectRepository(Slot)
+    private readonly slotRepo: Repository<Slot>,
   ) {}
 
   async create(createCycleDto: CreateCycleDto): Promise<Cycle> {
@@ -67,7 +75,10 @@ export class CycleService {
       const cycleRepo = manager.getRepository(Cycle);
       const cycle = await this.findOneEntity(id, manager, true);
       const previousDurationDays = resolveCycleDurationDays(cycle);
-      const normalizedPayload = await this.normalizeCyclePayload(updateCycleDto, cycle);
+      const normalizedPayload = await this.normalizeCyclePayload(
+        updateCycleDto,
+        cycle,
+      );
 
       Object.assign(cycle, normalizedPayload);
       const savedCycle = await cycleRepo.save(cycle);
@@ -102,7 +113,7 @@ export class CycleService {
     if (!lock) {
       const cycle = await repo.findOne({
         where: { id },
-        relations: { daySets: true, nutritionValues: true },
+        relations: { daySets: true, nutritionValues: true, slots: true },
       });
 
       if (!cycle) {
@@ -124,7 +135,7 @@ export class CycleService {
 
     const cycleWithRelations = await repo.findOne({
       where: { id },
-      relations: { daySets: true, nutritionValues: true },
+      relations: { daySets: true, nutritionValues: true, slots: true },
     });
 
     if (!cycleWithRelations) {
@@ -138,7 +149,10 @@ export class CycleService {
     dto: CreateCycleDto | UpdateCycleDto,
     existingCycle?: Cycle,
   ): Promise<Partial<Cycle>> {
-    const durationDays = this.resolveDurationDaysFromPayload(dto, existingCycle);
+    const durationDays = this.resolveDurationDaysFromPayload(
+      dto,
+      existingCycle,
+    );
     const normalizedPayload = {
       ...dto,
       ...deriveCycleDurationPresentation(durationDays),
@@ -146,9 +160,12 @@ export class CycleService {
 
     delete (normalizedPayload as Partial<CreateCycleDto>).daySetIds;
     delete (normalizedPayload as Partial<CreateCycleDto>).daySetOrder;
-    delete (normalizedPayload as Partial<UpdateCycleDto>).assignmentRescheduleScope;
+    delete (normalizedPayload as Partial<CreateCycleDto>).slotIds;
+    delete (normalizedPayload as Partial<UpdateCycleDto>)
+      .assignmentRescheduleScope;
     delete (normalizedPayload as Partial<UpdateCycleDto>).assignmentGapMode;
-    delete (normalizedPayload as Partial<UpdateCycleDto>).assignmentEffectiveDateLocal;
+    delete (normalizedPayload as Partial<UpdateCycleDto>)
+      .assignmentEffectiveDateLocal;
 
     const daySetSelection = await this.resolveDaySetSelection(
       dto,
@@ -161,7 +178,31 @@ export class CycleService {
       normalizedPayload.daySetOrder = daySetSelection.daySetOrder;
     }
 
+    if (this.hasOwn(dto, 'slotIds')) {
+      normalizedPayload.slots = await this.getSlotsByIdsOrFail(
+        dto.slotIds ?? [],
+      );
+    } else if (!existingCycle) {
+      normalizedPayload.slots = [];
+    }
+
     return normalizedPayload;
+  }
+
+  private async getSlotsByIdsOrFail(slotIds: number[]): Promise<Slot[]> {
+    if (!slotIds.length) {
+      return [];
+    }
+
+    const slots = await this.slotRepo.findBy({ id: In(slotIds) });
+    if (slots.length !== slotIds.length) {
+      throw new BadRequestException('slotIds contains unknown slot ids');
+    }
+
+    const slotById = new Map(slots.map((slot) => [slot.id, slot]));
+    return slotIds
+      .map((id) => slotById.get(id))
+      .filter((slot): slot is Slot => Boolean(slot));
   }
 
   private async getDaySetsByIdsOrFail(daySetIds: number[]): Promise<DaySet[]> {
@@ -212,18 +253,27 @@ export class CycleService {
       }
 
       const existingDaySetOrder =
-        Array.isArray(existingCycle.daySetOrder) && existingCycle.daySetOrder.length > 0
+        Array.isArray(existingCycle.daySetOrder) &&
+        existingCycle.daySetOrder.length > 0
           ? existingCycle.daySetOrder
           : (existingCycle.daySets ?? []).map((daySet) => daySet.id);
 
       if (hasAssignedDaySetsBeyondDuration(existingDaySetOrder, durationDays)) {
-        throw new BadRequestException('daySetOrder cannot place day sets beyond durationDays');
+        throw new BadRequestException(
+          'daySetOrder cannot place day sets beyond durationDays',
+        );
       }
 
-      const daySetOrder = normalizeDaySetTimeline(existingDaySetOrder, durationDays);
+      const daySetOrder = normalizeDaySetTimeline(
+        existingDaySetOrder,
+        durationDays,
+      );
 
       return {
-        daySets: getOrderedCycleDaySets(existingCycle.daySets ?? [], daySetOrder),
+        daySets: getOrderedCycleDaySets(
+          existingCycle.daySets ?? [],
+          daySetOrder,
+        ),
         daySetOrder,
       };
     }
@@ -236,10 +286,14 @@ export class CycleService {
       : null;
 
     const effectiveDaySetOrder =
-      parsedDaySetOrder ?? normalizeDaySetTimeline(parsedDaySetIds ?? [], durationDays);
+      parsedDaySetOrder ??
+      normalizeDaySetTimeline(parsedDaySetIds ?? [], durationDays);
     const assignedDaySetIds = extractAssignedDaySetIds(effectiveDaySetOrder);
 
-    if (parsedDaySetIds && !this.areNumberArraysEqual(parsedDaySetIds, assignedDaySetIds)) {
+    if (
+      parsedDaySetIds &&
+      !this.areNumberArraysEqual(parsedDaySetIds, assignedDaySetIds)
+    ) {
       throw new BadRequestException(
         'daySetIds must match daySetOrder when both are provided',
       );
@@ -262,7 +316,10 @@ export class CycleService {
     return parsed;
   }
 
-  private parseDaySetIdList(value: unknown, field: 'daySetIds' | 'daySetOrder'): number[] {
+  private parseDaySetIdList(
+    value: unknown,
+    field: 'daySetIds' | 'daySetOrder',
+  ): number[] {
     if (!Array.isArray(value)) {
       throw new BadRequestException(`${field} must be an array of integers`);
     }
@@ -277,7 +334,9 @@ export class CycleService {
     });
 
     if (new Set(parsedIds).size !== parsedIds.length) {
-      throw new BadRequestException('daySetOrder contains duplicate day set ids');
+      throw new BadRequestException(
+        'daySetOrder contains duplicate day set ids',
+      );
     }
 
     return parsedIds;
@@ -291,25 +350,33 @@ export class CycleService {
     const parsedOrder = value.map((item) => {
       const parsed = Number(item);
       if (!Number.isInteger(parsed) || parsed < 0) {
-        throw new BadRequestException('daySetOrder must be an array of integers');
+        throw new BadRequestException(
+          'daySetOrder must be an array of integers',
+        );
       }
 
       return parsed;
     });
 
     if (parsedOrder.length > durationDays) {
-      throw new BadRequestException('daySetOrder length cannot exceed durationDays');
+      throw new BadRequestException(
+        'daySetOrder length cannot exceed durationDays',
+      );
     }
 
     const assignedIds = parsedOrder.filter((id) => id > 0);
     if (new Set(assignedIds).size !== assignedIds.length) {
-      throw new BadRequestException('daySetOrder contains duplicate day set ids');
+      throw new BadRequestException(
+        'daySetOrder contains duplicate day set ids',
+      );
     }
 
     return normalizeDaySetTimeline(parsedOrder, durationDays);
   }
 
-  private resolveRescheduleOptions(dto: UpdateCycleDto): CycleAssignmentRescheduleOptions {
+  private resolveRescheduleOptions(
+    dto: UpdateCycleDto,
+  ): CycleAssignmentRescheduleOptions {
     const scope =
       dto.assignmentRescheduleScope ?? CycleAssignmentRescheduleScope.FUTURE;
     const gapMode = dto.assignmentGapMode ?? CycleAssignmentGapMode.PRESERVE;
@@ -333,7 +400,11 @@ export class CycleService {
     cycleId: number,
     options: CycleAssignmentRescheduleOptions,
   ): Promise<void> {
-    const anchorAssignment = await this.findAnchorAssignment(manager, cycleId, options);
+    const anchorAssignment = await this.findAnchorAssignment(
+      manager,
+      cycleId,
+      options,
+    );
     if (!anchorAssignment) {
       return;
     }
@@ -396,7 +467,9 @@ export class CycleService {
     anchorAssignmentId: number,
     gapMode: CycleAssignmentGapMode,
   ): CycleAssignment[] {
-    const anchorIndex = assignments.findIndex((assignment) => assignment.id === anchorAssignmentId);
+    const anchorIndex = assignments.findIndex(
+      (assignment) => assignment.id === anchorAssignmentId,
+    );
     if (anchorIndex === -1) {
       return [];
     }
@@ -414,7 +487,10 @@ export class CycleService {
               previousEndDateLocal,
               gapMode,
             );
-      const nextEndDateLocal = computeCycleEndDateLocal(nextStartDateLocal, durationDays);
+      const nextEndDateLocal = computeCycleEndDateLocal(
+        nextStartDateLocal,
+        durationDays,
+      );
 
       if (
         assignment.startDateLocal !== nextStartDateLocal ||
@@ -468,7 +544,10 @@ export class CycleService {
       durationCount: normalizedCycle.durationCount,
       durationType: normalizedCycle.durationType,
     });
-    const orderedDaySets = getOrderedCycleDaySets(normalizedCycle.daySets ?? [], daySetOrder);
+    const orderedDaySets = getOrderedCycleDaySets(
+      normalizedCycle.daySets ?? [],
+      daySetOrder,
+    );
 
     return {
       ...normalizedCycle,
@@ -480,7 +559,9 @@ export class CycleService {
   private validateDateLocal(value: string, field: string): string {
     const dt = DateTime.fromISO(value);
     if (!dt.isValid || value.length !== 10) {
-      throw new BadRequestException(`${field} must be a local date in YYYY-MM-DD format`);
+      throw new BadRequestException(
+        `${field} must be a local date in YYYY-MM-DD format`,
+      );
     }
 
     return dt.toFormat('yyyy-LL-dd');
@@ -491,7 +572,10 @@ export class CycleService {
   }
 
   private areNumberArraysEqual(left: number[], right: number[]): boolean {
-    return left.length === right.length && left.every((value, index) => value === right[index]);
+    return (
+      left.length === right.length &&
+      left.every((value, index) => value === right[index])
+    );
   }
 
   private hasOwn(value: object, field: string): boolean {

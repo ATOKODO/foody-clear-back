@@ -259,6 +259,17 @@ describe('InputDayService', () => {
           nutritionValue(NutritionKey.FAT, 60),
         ],
         daySetOrder: [0, 2, 0, 1, 0, 0, 0],
+        slots: [
+          {
+            id: 11,
+            key: 'breakfast',
+            title: 'Petit dejeuner',
+            sortOrder: 1,
+            startTime: '07:00:00',
+            endTime: '09:00:00',
+            nutritionValues: [],
+          },
+        ],
         daySets: [
           {
             id: 1,
@@ -286,7 +297,17 @@ describe('InputDayService', () => {
 
     expect(context.dayIndex).toBe(2);
     expect(context.daySet).toBeNull();
-    expect(context.slots).toEqual([]);
+    expect(context.slots).toEqual([
+      {
+        slotId: 11,
+        slotKey: 'breakfast',
+        title: 'Petit dejeuner',
+        sortOrder: 1,
+        startTime: '07:00:00',
+        endTime: '09:00:00',
+        nutritionValue: null,
+      },
+    ]);
     expect(context.cycleTargets).toEqual({
       proteins: 180,
       carbs: 120,
@@ -307,12 +328,33 @@ describe('InputDayService', () => {
           nutritionValue(NutritionKey.FAT, 60),
         ],
         daySetOrder: [0, 2, 0, 1, 0, 0, 0],
+        slots: [
+          {
+            id: 11,
+            key: 'breakfast',
+            title: 'Petit dejeuner',
+            sortOrder: 1,
+            startTime: '07:00:00',
+            endTime: '09:00:00',
+            nutritionValues: [],
+          },
+        ],
         daySets: [
           {
             id: 1,
             title: 'Repos',
             nutritionValues: [nutritionValue(NutritionKey.PROTEIN, 140)],
-            slots: [],
+            slots: [
+              {
+                id: 21,
+                key: 'lunch',
+                title: 'Dejeuner',
+                sortOrder: 2,
+                startTime: '12:00:00',
+                endTime: '14:00:00',
+                nutritionValues: [],
+              },
+            ],
           },
           {
             id: 2,
@@ -335,6 +377,9 @@ describe('InputDayService', () => {
     expect(context.dayIndex).toBe(3);
     expect(context.daySet).not.toBeNull();
     expect(context.daySet?.id).toBe(1);
+    expect(
+      context.slots.map((slot: { slotId: number | null }) => slot.slotId),
+    ).toEqual([21]);
     expect(context.cycleTargets).toEqual({
       proteins: 180,
       carbs: 120,
