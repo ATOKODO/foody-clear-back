@@ -4,12 +4,18 @@ export class TemplateCompatibilityPolicy {
     allowedSlotIds: Array<number | null | undefined>,
   ): number[] {
     const allowed = new Set(
-      allowedSlotIds.filter((slotId): slotId is number => typeof slotId === 'number'),
+      allowedSlotIds.filter(
+        (slotId): slotId is number => typeof slotId === 'number',
+      ),
     );
 
-    return templateSlotIds.filter(
-      (slotId): slotId is number =>
-        typeof slotId === 'number' && !allowed.has(slotId),
+    return Array.from(
+      new Set(
+        templateSlotIds.filter(
+          (slotId): slotId is number =>
+            typeof slotId === 'number' && !allowed.has(slotId),
+        ),
+      ),
     );
   }
 }
