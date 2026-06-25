@@ -55,6 +55,7 @@ type TemplateItemResponse = {
   qtyNormalized: number;
   slotId: number | null;
   slotKey: string | null;
+  preferredTime: string;
   nutritionValue: NutritionTotals;
   stockAvailability: {
     enoughStock: boolean;
@@ -156,7 +157,9 @@ export class TemplateService {
   async findOne(id: number, compareDaySetId?: number) {
     const template = await this.findTemplateOrFail(id);
     const compareDaySet =
-      typeof compareDaySetId === 'number' && Number.isInteger(compareDaySetId) && compareDaySetId > 0
+      typeof compareDaySetId === 'number' &&
+      Number.isInteger(compareDaySetId) &&
+      compareDaySetId > 0
         ? await this.findDaySetOrFail(compareDaySetId)
         : null;
 
@@ -205,7 +208,8 @@ export class TemplateService {
     }
 
     if (Object.prototype.hasOwnProperty.call(dto, 'qtyUnit')) {
-      item.qtyUnit = dto.qtyUnit == null ? null : this.parseQtyUnit(dto.qtyUnit, 'qtyUnit');
+      item.qtyUnit =
+        dto.qtyUnit == null ? null : this.parseQtyUnit(dto.qtyUnit, 'qtyUnit');
     }
 
     if (Object.prototype.hasOwnProperty.call(dto, 'slotId')) {
@@ -215,7 +219,9 @@ export class TemplateService {
           item.slotKey = null;
         }
       } else {
-        item.slot = await this.findSlotById(this.parsePositiveInt(dto.slotId, 'slotId'));
+        item.slot = await this.findSlotById(
+          this.parsePositiveInt(dto.slotId, 'slotId'),
+        );
         if (!Object.prototype.hasOwnProperty.call(dto, 'slotKey')) {
           item.slotKey = item.slot.key;
         }
@@ -226,8 +232,16 @@ export class TemplateService {
       item.slotKey = this.parseNullableString(dto.slotKey, 'slotKey');
     }
 
+    if (Object.prototype.hasOwnProperty.call(dto, 'preferredTime')) {
+      item.preferredTime = this.parsePreferredTime(dto.preferredTime);
+    }
+
     const qtyUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product);
-    item.qtyNormalized = this.computeQtyNormalized(item.product, item.qty, qtyUnit);
+    item.qtyNormalized = this.computeQtyNormalized(
+      item.product,
+      item.qty,
+      qtyUnit,
+    );
 
     await this.templateItemRepo.save(item);
     return this.findOne(templateId);
@@ -290,7 +304,10 @@ export class TemplateService {
         )
       : null;
     const slots = this.buildComparisonSlots(reloadedTemplate, compareDaySet);
-    const slotMap = new Map<string, { descriptor: SlotDescriptor; items: TemplateItemResponse[] }>();
+    const slotMap = new Map<
+      string,
+      { descriptor: SlotDescriptor; items: TemplateItemResponse[] }
+    >();
 
     slots.forEach((slot) => {
       slotMap.set(slot.slotKey, {
@@ -301,7 +318,9 @@ export class TemplateService {
 
     const items = (reloadedTemplate.items ?? []).map((item) => {
       const qtyNormalized = this.resolveStoredQtyNormalized(item);
-      const productAvailability = availabilityByProductId.get(item.product.id) ?? {
+      const productAvailability = availabilityByProductId.get(
+        item.product.id,
+      ) ?? {
         totalAvailableNormalized: 0,
         stockByInventory: inventories.map((inventory) => ({
           inventoryId: inventory.id,
@@ -318,10 +337,17 @@ export class TemplateService {
         qtyNormalized,
         slotId: item.slot?.id ?? null,
         slotKey: this.resolveStoredSlotKey(item),
-        nutritionValue: this.computeItemNutritionValue(item.product, qtyNormalized),
+        preferredTime: item.preferredTime || '06:00:00',
+        nutritionValue: this.computeItemNutritionValue(
+          item.product,
+          qtyNormalized,
+        ),
         stockAvailability: {
-          enoughStock: productAvailability.totalAvailableNormalized >= qtyNormalized,
-          totalAvailableNormalized: this.roundNumber(productAvailability.totalAvailableNormalized),
+          enoughStock:
+            productAvailability.totalAvailableNormalized >= qtyNormalized,
+          totalAvailableNormalized: this.roundNumber(
+            productAvailability.totalAvailableNormalized,
+          ),
           requestedQtyNormalized: this.roundNumber(qtyNormalized),
         },
         stockByInventory: productAvailability.stockByInventory.map((entry) => ({
@@ -330,7 +356,9 @@ export class TemplateService {
         })),
       };
 
-      const matchingSlot = summary.slotKey ? slotMap.get(summary.slotKey)?.descriptor ?? null : null;
+      const matchingSlot = summary.slotKey
+        ? (slotMap.get(summary.slotKey)?.descriptor ?? null)
+        : null;
       if (matchingSlot) {
         slotMap.get(matchingSlot.slotKey)?.items.push(summary);
       }
@@ -349,7 +377,10 @@ export class TemplateService {
         slot: entry.descriptor,
         ...slotAggregation.totals,
         targets: slotTargets,
-        deltaToTargets: this.computeDeltaToTargets(slotAggregation.totals, slotTargets),
+        deltaToTargets: this.computeDeltaToTargets(
+          slotAggregation.totals,
+          slotTargets,
+        ),
         incompleteNutritionKeys: slotAggregation.incompleteNutritionKeys,
       };
     });
@@ -375,9 +406,14 @@ export class TemplateService {
         bySlot: totalsBySlot,
         dayTotal: dayAggregation.totals,
         targets: comparisonTargets,
-        deltaToTargets: this.computeDeltaToTargets(dayAggregation.totals, comparisonTargets),
+        deltaToTargets: this.computeDeltaToTargets(
+          dayAggregation.totals,
+          comparisonTargets,
+        ),
         incompleteNutritionKeys: dayAggregation.incompleteNutritionKeys,
-        targetSource: (compareDaySet ? 'daySet' : 'none') as TemplateTargetSource,
+        targetSource: (compareDaySet
+          ? 'daySet'
+          : 'none') as TemplateTargetSource,
       },
     };
   }
@@ -414,7 +450,8 @@ export class TemplateService {
 
     return Array.from(descriptors.values()).sort(
       (left, right) =>
-        left.sortOrder - right.sortOrder || left.title.localeCompare(right.title, 'fr'),
+        left.sortOrder - right.sortOrder ||
+        left.title.localeCompare(right.title, 'fr'),
     );
   }
 
@@ -437,7 +474,8 @@ export class TemplateService {
 
     inventoryProducts.forEach((inventoryProduct) => {
       const byInventory =
-        inventoryProductsByProductId.get(inventoryProduct.productId) ?? new Map<number, number>();
+        inventoryProductsByProductId.get(inventoryProduct.productId) ??
+        new Map<number, number>();
       byInventory.set(
         inventoryProduct.inventoryId,
         this.roundNumber(inventoryProduct.qtyOnHandNormalized ?? 0),
@@ -447,18 +485,24 @@ export class TemplateService {
 
     return new Map(
       productIds.map((productId) => {
-        const qtyByInventory = inventoryProductsByProductId.get(productId) ?? new Map();
+        const qtyByInventory =
+          inventoryProductsByProductId.get(productId) ?? new Map();
         const stockByInventory = inventories.map((inventory) => ({
           inventoryId: inventory.id,
           inventoryName: inventory.name,
-          qtyAvailableNormalized: this.roundNumber(qtyByInventory.get(inventory.id) ?? 0),
+          qtyAvailableNormalized: this.roundNumber(
+            qtyByInventory.get(inventory.id) ?? 0,
+          ),
         }));
 
         return [
           productId,
           {
             totalAvailableNormalized: this.roundNumber(
-              stockByInventory.reduce((sum, entry) => sum + entry.qtyAvailableNormalized, 0),
+              stockByInventory.reduce(
+                (sum, entry) => sum + entry.qtyAvailableNormalized,
+                0,
+              ),
             ),
             stockByInventory,
           },
@@ -475,9 +519,13 @@ export class TemplateService {
     const qty = this.parsePositiveNumber(dto.qty, 'qty');
     const product = await this.findProductById(productId);
     const slot =
-      dto.slotId == null ? null : await this.findSlotById(this.parsePositiveInt(dto.slotId, 'slotId'));
+      dto.slotId == null
+        ? null
+        : await this.findSlotById(this.parsePositiveInt(dto.slotId, 'slotId'));
     const qtyUnit =
-      dto.qtyUnit == null ? this.getDefaultInputUnit(product) : this.parseQtyUnit(dto.qtyUnit, 'qtyUnit');
+      dto.qtyUnit == null
+        ? this.getDefaultInputUnit(product)
+        : this.parseQtyUnit(dto.qtyUnit, 'qtyUnit');
 
     return this.templateItemRepo.create({
       template,
@@ -486,10 +534,10 @@ export class TemplateService {
       qtyUnit,
       qtyNormalized: this.computeQtyNormalized(product, qty, qtyUnit),
       slot,
-      slotKey:
-        Object.prototype.hasOwnProperty.call(dto, 'slotKey')
-          ? this.parseNullableString(dto.slotKey, 'slotKey')
-          : slot?.key ?? null,
+      slotKey: Object.prototype.hasOwnProperty.call(dto, 'slotKey')
+        ? this.parseNullableString(dto.slotKey, 'slotKey')
+        : (slot?.key ?? null),
+      preferredTime: this.parsePreferredTime(dto.preferredTime),
     });
   }
 
@@ -533,7 +581,9 @@ export class TemplateService {
   }
 
   private async findProductById(productId: number): Promise<Product> {
-    const product = await this.productRepo.findOne({ where: { id: productId } });
+    const product = await this.productRepo.findOne({
+      where: { id: productId },
+    });
     if (!product) {
       throw new NotFoundException(`Product with id ${productId} not found`);
     }
@@ -566,7 +616,10 @@ export class TemplateService {
     return daySet;
   }
 
-  private assertTemplateMatchesDaySet(template: Template, daySet: DaySet): void {
+  private assertTemplateMatchesDaySet(
+    template: Template,
+    daySet: DaySet,
+  ): void {
     const invalidSlotIds = TemplateAggregate.getInvalidSlotIds(
       (template.items ?? []).map((item) => item.slot?.id ?? null),
       (daySet.slots ?? []).map((slot) => slot.id),
@@ -684,6 +737,18 @@ export class TemplateService {
 
     const fallbackUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product);
     return this.computeQtyNormalized(item.product, item.qty, fallbackUnit);
+  }
+
+  private parsePreferredTime(value: unknown): string {
+    const preferredTime = value == null ? '06:00' : String(value).trim();
+    const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(
+      preferredTime,
+    );
+    if (!match) {
+      throw new BadRequestException('preferredTime must use HH:mm or HH:mm:ss');
+    }
+
+    return `${match[1]}:${match[2]}:${match[3] ?? '00'}`;
   }
 
   private resolveStoredSlotKey(
@@ -818,7 +883,9 @@ export class TemplateService {
     }
 
     const deltas: NutritionTotalsOrStatus = {};
-    const orderedTargetKeys = this.sortNutritionResponseKeys(Object.keys(targets));
+    const orderedTargetKeys = this.sortNutritionResponseKeys(
+      Object.keys(targets),
+    );
 
     orderedTargetKeys.forEach((key) => {
       const current = totals[key];
@@ -849,7 +916,9 @@ export class TemplateService {
   private toLowerCamelCase(value: string): string {
     return value
       .toLowerCase()
-      .replace(/_([a-z0-9])/g, (_, character: string) => character.toUpperCase());
+      .replace(/_([a-z0-9])/g, (_, character: string) =>
+        character.toUpperCase(),
+      );
   }
 
   private normalizeNutritionAmount(
@@ -915,7 +984,9 @@ export class TemplateService {
     });
   }
 
-  private asNullableNutritionTotals(totals: NutritionTotals): NutritionTotals | null {
+  private asNullableNutritionTotals(
+    totals: NutritionTotals,
+  ): NutritionTotals | null {
     return Object.keys(totals).length === 0 ? null : totals;
   }
 
@@ -936,10 +1007,13 @@ export class TemplateService {
   }
 
   private roundNutritionTotals(totals: NutritionTotals): NutritionTotals {
-    return Object.entries(totals).reduce<NutritionTotals>((acc, [key, value]) => {
-      acc[key] = this.roundNumber(value);
-      return acc;
-    }, {});
+    return Object.entries(totals).reduce<NutritionTotals>(
+      (acc, [key, value]) => {
+        acc[key] = this.roundNumber(value);
+        return acc;
+      },
+      {},
+    );
   }
 
   private roundNumber(value: number): number {

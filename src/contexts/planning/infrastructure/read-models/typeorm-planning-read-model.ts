@@ -117,7 +117,10 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     return this.buildInputDayResponse(normalizedDateLocal, timezone);
   }
 
-  async getInputWeek(startDateLocal: string, timezone = 'UTC'): Promise<unknown> {
+  async getInputWeek(
+    startDateLocal: string,
+    timezone = 'UTC',
+  ): Promise<unknown> {
     const normalizedStartDateLocal = this.validateDateLocal(
       startDateLocal,
       'startDateLocal',
@@ -185,7 +188,10 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       .leftJoinAndSelect('daySet.template', 'daySetTemplate')
       .leftJoinAndSelect('daySetTemplate.items', 'daySetTemplateItems')
       .leftJoinAndSelect('daySetTemplateItems.slot', 'daySetTemplateItemSlot')
-      .leftJoinAndSelect('daySetTemplateItems.product', 'daySetTemplateItemProduct')
+      .leftJoinAndSelect(
+        'daySetTemplateItems.product',
+        'daySetTemplateItemProduct',
+      )
       .leftJoinAndSelect(
         'daySetTemplateItemProduct.nutritionValues',
         'daySetTemplateItemNutritionValues',
@@ -223,11 +229,16 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     );
     const activeDaySet =
       activeDaySetId > CycleAggregate.defaultDaySetId
-        ? assignment.cycle.daySets.find((daySet) => daySet.id === activeDaySetId) ?? null
+        ? (assignment.cycle.daySets.find(
+            (daySet) => daySet.id === activeDaySetId,
+          ) ?? null)
         : null;
     const slots = activeDaySet
       ? [...(activeDaySet.slots ?? [])]
-          .sort((left, right) => left.sortOrder - right.sortOrder || left.id - right.id)
+          .sort(
+            (left, right) =>
+              left.sortOrder - right.sortOrder || left.id - right.id,
+          )
           .map((slot) => this.buildSlotDescriptor(slot))
       : [];
 
@@ -264,7 +275,8 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
 
     const orderedSlots = [...context.slots].sort(
       (left, right) =>
-        left.sortOrder - right.sortOrder || left.title.localeCompare(right.title),
+        left.sortOrder - right.sortOrder ||
+        left.title.localeCompare(right.title),
     );
     const slotMap = new Map<
       string,
@@ -304,8 +316,14 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       flattenedItems.push(summary);
 
       const matchingSlot =
-        (resolvedSlotKey ? slotMap.get(resolvedSlotKey)?.descriptor ?? null : null) ??
-        this.slotResolver.resolveForDateTime(occurredAt, orderedSlots, timezone);
+        (resolvedSlotKey
+          ? (slotMap.get(resolvedSlotKey)?.descriptor ?? null)
+          : null) ??
+        this.slotResolver.resolveForDateTime(
+          occurredAt,
+          orderedSlots,
+          timezone,
+        );
       if (matchingSlot) {
         slotMap.get(matchingSlot.slotKey)?.items.push(summary);
       }
@@ -315,10 +333,14 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       context.template,
       allItems,
     );
-    const pendingTemplateItems = templateItems.filter((item) => item.status === 'pending');
+    const pendingTemplateItems = templateItems.filter(
+      (item) => item.status === 'pending',
+    );
     const daySetTargets = context.daySet
       ? this.nutritionAccumulator.asNullableNutritionTotals(
-          this.nutritionAccumulator.extractNutritionTotals(context.daySet.nutritionValues),
+          this.nutritionAccumulator.extractNutritionTotals(
+            context.daySet.nutritionValues,
+          ),
         )
       : null;
     const dayTargets = this.resolveDayTargets(context, daySetTargets);
@@ -430,7 +452,8 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
               projectedAggregation.totals,
               dayTargets,
             ),
-            incompleteNutritionKeys: projectedAggregation.incompleteNutritionKeys,
+            incompleteNutritionKeys:
+              projectedAggregation.incompleteNutritionKeys,
             targetSource: dayTargetSource,
           }
         : null,
@@ -446,18 +469,27 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     }
 
     const templateItems = template.items ?? [];
-    const productIds = Array.from(new Set(templateItems.map((item) => item.product.id)));
+    const productIds = Array.from(
+      new Set(templateItems.map((item) => item.product.id)),
+    );
     const [inventories, availabilities] = await Promise.all([
       this.inventoryStockPort.listInventories(),
       this.inventoryStockPort.getAvailability(productIds),
     ]);
     const availabilityByProductId = new Map(
-      availabilities.map((availability) => [availability.productId, availability]),
+      availabilities.map((availability) => [
+        availability.productId,
+        availability,
+      ]),
     );
     const convertedItemByTemplateItemId = new Map<number, InputDayItem>();
     items.forEach((item) => {
-      const templateItemId = item.templateItemId ?? item.templateItem?.id ?? null;
-      if (templateItemId === null || convertedItemByTemplateItemId.has(templateItemId)) {
+      const templateItemId =
+        item.templateItemId ?? item.templateItem?.id ?? null;
+      if (
+        templateItemId === null ||
+        convertedItemByTemplateItemId.has(templateItemId)
+      ) {
         return;
       }
 
@@ -465,11 +497,13 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     });
 
     return templateItems.map((templateItem) => {
-      const qtyNormalized = this.resolveStoredTemplateQtyNormalized(templateItem);
+      const qtyNormalized =
+        this.resolveStoredTemplateQtyNormalized(templateItem);
       const stock =
         availabilityByProductId.get(templateItem.product.id) ??
         this.buildEmptyAvailability(templateItem.product.id, inventories);
-      const convertedItem = convertedItemByTemplateItemId.get(templateItem.id) ?? null;
+      const convertedItem =
+        convertedItemByTemplateItemId.get(templateItem.id) ?? null;
 
       return {
         id: templateItem.id,
@@ -480,11 +514,14 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
         qtyNormalized,
         slotId: templateItem.slot?.id ?? null,
         slotKey: this.resolveStoredTemplateSlotKey(templateItem),
+        preferredTime: templateItem.preferredTime || '06:00:00',
         status: convertedItem ? 'converted' : 'pending',
         convertedItemId: convertedItem?.id ?? null,
         stockAvailability: {
           enoughStock: stock.totalAvailableNormalized >= qtyNormalized,
-          totalAvailableNormalized: this.roundNumber(stock.totalAvailableNormalized),
+          totalAvailableNormalized: this.roundNumber(
+            stock.totalAvailableNormalized,
+          ),
           requestedQtyNormalized: this.roundNumber(qtyNormalized),
         },
         stockByInventory: stock.stockByInventory.map((entry) => ({
@@ -528,13 +565,17 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     };
   }
 
-  private resolveCycleTargets(assignment: CycleAssignment | null): NutritionTotals | null {
+  private resolveCycleTargets(
+    assignment: CycleAssignment | null,
+  ): NutritionTotals | null {
     if (!assignment) {
       return null;
     }
 
     return this.nutritionAccumulator.asNullableNutritionTotals(
-      this.nutritionAccumulator.extractNutritionTotals(assignment.cycle.nutritionValues),
+      this.nutritionAccumulator.extractNutritionTotals(
+        assignment.cycle.nutritionValues,
+      ),
     );
   }
 
@@ -574,10 +615,12 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
         quantityNormalized: item.product.quantityNormalized ?? null,
         portionCount: item.product.portionCount ?? null,
         portionUnit: item.product.portionUnit ?? null,
-        portionQuantityNormalized: item.product.portionQuantityNormalized ?? null,
+        portionQuantityNormalized:
+          item.product.portionQuantityNormalized ?? null,
       },
       item.qty,
-      item.qtyUnit ?? QuantityNormalizer.defaultInputUnit(item.product.quantityUnit ?? null),
+      item.qtyUnit ??
+        QuantityNormalizer.defaultInputUnit(item.product.quantityUnit ?? null),
     );
   }
 
@@ -592,19 +635,25 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
         quantityNormalized: item.product.quantityNormalized ?? null,
         portionCount: item.product.portionCount ?? null,
         portionUnit: item.product.portionUnit ?? null,
-        portionQuantityNormalized: item.product.portionQuantityNormalized ?? null,
+        portionQuantityNormalized:
+          item.product.portionQuantityNormalized ?? null,
       },
       item.qty,
-      item.qtyUnit ?? QuantityNormalizer.defaultInputUnit(item.product.quantityUnit ?? null),
+      item.qtyUnit ??
+        QuantityNormalizer.defaultInputUnit(item.product.quantityUnit ?? null),
     );
   }
 
-  private resolveOccurredAt(item: Pick<InputDayItem, 'occurredAt' | 'insertedAt'>): Date {
+  private resolveOccurredAt(
+    item: Pick<InputDayItem, 'occurredAt' | 'insertedAt'>,
+  ): Date {
     const value = item.occurredAt ?? item.insertedAt;
     return value instanceof Date ? value : new Date(String(value));
   }
 
-  private resolveStoredSlotKey(item: Pick<InputDayItem, 'slot' | 'slotKey'>): string | null {
+  private resolveStoredSlotKey(
+    item: Pick<InputDayItem, 'slot' | 'slotKey'>,
+  ): string | null {
     const resolved = item.slot?.key ?? item.slotKey ?? null;
     return resolved?.trim().length ? resolved.trim() : null;
   }

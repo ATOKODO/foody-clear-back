@@ -32,6 +32,9 @@ export class TemplateItem {
   @Column({ type: 'text', nullable: true })
   slotKey: string | null;
 
+  @Column({ type: 'time', default: '06:00:00' })
+  preferredTime: string;
+
   @ManyToOne(() => Product, {
     nullable: false,
     eager: true,

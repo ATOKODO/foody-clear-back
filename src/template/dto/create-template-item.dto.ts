@@ -1,4 +1,12 @@
-import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import {
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Matches,
+  Min,
+} from 'class-validator';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 
 export class CreateTemplateItemDto {
@@ -17,9 +25,13 @@ export class CreateTemplateItemDto {
   @IsOptional()
   @IsInt()
   @Min(1)
-  slotId?: number;
+  slotId?: number | null;
 
   @IsOptional()
   @IsString()
   slotKey?: string;
+
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/)
+  preferredTime?: string;
 }

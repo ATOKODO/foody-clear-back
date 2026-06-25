@@ -93,6 +93,26 @@ describe('InputDayService', () => {
     });
   });
 
+  it('should use the preferred time when converting a template item without a slot', () => {
+    const occurredAt = (service as any).buildTemplateOccurredAt(
+      '2026-02-17',
+      { preferredTime: '06:30:00', slot: null },
+      null,
+    );
+
+    expect(occurredAt.toISOString()).toBe('2026-02-17T06:30:00.000Z');
+  });
+
+  it('should default converted slotless template items to 06:00', () => {
+    const occurredAt = (service as any).buildTemplateOccurredAt(
+      '2026-02-17',
+      { preferredTime: null, slot: null },
+      null,
+    );
+
+    expect(occurredAt.toISOString()).toBe('2026-02-17T06:00:00.000Z');
+  });
+
   it('should keep portion conversion working with stored portionQuantityNormalized', () => {
     const qtyNormalized = (service as any).computeQtyNormalized(
       buildProduct(),

@@ -629,6 +629,7 @@ export class InputDayService implements InputDayCommandsPort {
         qtyNormalized,
         slotId: templateItem.slot?.id ?? null,
         slotKey: this.resolveStoredTemplateSlotKey(templateItem),
+        preferredTime: templateItem.preferredTime || '06:00:00',
         status: convertedItem ? 'converted' : 'pending',
         convertedItemId: convertedItem?.id ?? null,
         stockAvailability: {
@@ -1263,19 +1264,15 @@ export class InputDayService implements InputDayCommandsPort {
     templateItem: TemplateItem,
     resolvedSlot: Slot | null = templateItem.slot ?? null,
   ): Date {
-    const slotTime = resolvedSlot?.startTime;
-    const iso = slotTime
-      ? DateTime.fromISO(`${dateLocal}T${slotTime}`, { zone: 'UTC' })
-      : DateTime.fromISO(dateLocal, { zone: 'UTC' }).set({
-          hour: 12,
-          minute: 0,
-          second: 0,
-          millisecond: 0,
-        });
+    const preferredTime = templateItem.preferredTime || '06:00:00';
+    const occurrenceTime = resolvedSlot?.startTime || preferredTime;
+    const iso = DateTime.fromISO(`${dateLocal}T${occurrenceTime}`, {
+      zone: 'UTC',
+    });
 
     return iso.isValid
       ? iso.toJSDate()
-      : new Date(`${dateLocal}T12:00:00.000Z`);
+      : new Date(`${dateLocal}T06:00:00.000Z`);
   }
 
   private assertTemplateMatchesContext(
