@@ -1,7 +1,11 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DateTime } from 'luxon';
-import { Between, Repository } from 'typeorm';
+import { Between, DataSource, Repository } from 'typeorm';
 import { InputDayService } from 'src/input-day/input-day.service';
 import { InventoryPurchaseEvent } from 'src/inventory/entities/inventory-purchase-event.entity';
 import { InventoryPurchasePricingStatus } from 'src/inventory/enums/inventory-purchase-pricing-status.enum';
@@ -9,6 +13,9 @@ import { Product } from 'src/product/entities/product.entity';
 import { ProductPriceVersion } from 'src/product/entities/product-price-version.entity';
 import { ProductPricingService } from 'src/product/product-pricing.service';
 import { ProductPriceUnit } from 'src/product/enums/product-price-unit.enum';
+import { resolveExpenseAmount } from 'src/product/product-price.util';
+import { ProductPriceCorrectionDto } from './dto/product-price-correction.dto';
+import { UpdatePurchaseEventExclusionDto } from './dto/update-purchase-event-exclusion.dto';
 
 type ProductPricePoint = {
   id: number;
@@ -34,6 +41,8 @@ type InputDaySnapshot = {
 @Injectable()
 export class StatisticsService {
   constructor(
+    private readonly dataSource: DataSource,
+
     @InjectRepository(InventoryPurchaseEvent)
     private readonly purchaseEventRepo: Repository<InventoryPurchaseEvent>,
 
@@ -59,11 +68,16 @@ export class StatisticsService {
       throw new BadRequestException('to must be greater than or equal to from');
     }
 
-    const fromDateTime = DateTime.fromISO(normalizedFrom, { zone }).startOf('day');
+    const fromDateTime = DateTime.fromISO(normalizedFrom, { zone }).startOf(
+      'day',
+    );
     const toDateTime = DateTime.fromISO(normalizedTo, { zone }).endOf('day');
     const purchaseEvents = await this.purchaseEventRepo.find({
       where: {
-        occurredAt: Between(fromDateTime.toUTC().toJSDate(), toDateTime.toUTC().toJSDate()),
+        occurredAt: Between(
+          fromDateTime.toUTC().toJSDate(),
+          toDateTime.toUTC().toJSDate(),
+        ),
       },
       order: {
         occurredAt: 'ASC',
@@ -82,10 +96,9 @@ export class StatisticsService {
     >();
 
     purchaseEvents.forEach((event) => {
-      const dateLocal =
-        DateTime.fromJSDate(event.occurredAt, { zone: 'utc' })
-          .setZone(zone)
-          .toFormat('yyyy-LL-dd');
+      const dateLocal = DateTime.fromJSDate(event.occurredAt, { zone: 'utc' })
+        .setZone(zone)
+        .toFormat('yyyy-LL-dd');
       const current = expenseByDate.get(dateLocal) ?? {
         totalAmount: 0,
         purchaseCount: 0,
@@ -94,6 +107,11 @@ export class StatisticsService {
       };
       current.purchaseCount += 1;
       if (
+        event.excludedFromStats ||
+        event.pricingStatus === InventoryPurchasePricingStatus.EXCLUDED
+      ) {
+        // Excluded events stay visible in the timeline but do not affect totals.
+      } else if (
         event.pricingStatus === InventoryPurchasePricingStatus.INCOMPLETE ||
         event.expenseAmount == null
       ) {
@@ -116,6 +134,8 @@ export class StatisticsService {
         priceUnitSnapshot: event.priceUnitSnapshot,
         expenseAmount: event.expenseAmount,
         pricingStatus: event.pricingStatus,
+        excludedFromStats: event.excludedFromStats,
+        exclusionReason: event.exclusionReason,
         occurredAt: event.occurredAt.toISOString(),
       });
       expenseByDate.set(dateLocal, current);
@@ -154,7 +174,8 @@ export class StatisticsService {
           dayTotal: inputDay.totalsMacros?.dayTotal ?? {},
           targets: inputDay.totalsMacros?.targets ?? null,
           deltaToTargets: inputDay.totalsMacros?.deltaToTargets ?? null,
-          incompleteNutritionKeys: inputDay.totalsMacros?.incompleteNutritionKeys ?? [],
+          incompleteNutritionKeys:
+            inputDay.totalsMacros?.incompleteNutritionKeys ?? [],
           itemCount: inputDay.items.length,
         },
       });
@@ -189,20 +210,29 @@ export class StatisticsService {
       throw new BadRequestException('to must be greater than or equal to from');
     }
 
-    const product = await this.productPricingService.findProductOrFail(productId);
+    const product =
+      await this.productPricingService.findProductOrFail(productId);
     await this.productPricingService.ensureBaselineVersion(product);
     const history = await this.priceVersionRepo.find({
       where: { productId },
       order: { effectiveFrom: 'ASC', id: 'ASC' },
     });
-    const currentPrice = await this.productPricingService.resolvePriceAt(product, new Date());
+    const currentPrice = await this.productPricingService.resolvePriceAt(
+      product,
+      new Date(),
+    );
 
-    const fromDateTime = DateTime.fromISO(normalizedFrom, { zone }).startOf('day').toUTC();
-    const toDateTime = DateTime.fromISO(normalizedTo, { zone }).endOf('day').toUTC();
+    const fromDateTime = DateTime.fromISO(normalizedFrom, { zone })
+      .startOf('day')
+      .toUTC();
+    const toDateTime = DateTime.fromISO(normalizedTo, { zone })
+      .endOf('day')
+      .toUTC();
     const baselineBeforeRange =
       [...history]
         .reverse()
-        .find((version) => version.effectiveFrom < fromDateTime.toJSDate()) ?? null;
+        .find((version) => version.effectiveFrom < fromDateTime.toJSDate()) ??
+      null;
     const changesInRange = history.filter(
       (version) =>
         version.effectiveFrom >= fromDateTime.toJSDate() &&
@@ -212,7 +242,9 @@ export class StatisticsService {
     const baselinePoint = baselineBeforeRange
       ? this.toPricePoint(baselineBeforeRange)
       : null;
-    const changePoints = changesInRange.map((version) => this.toPricePoint(version));
+    const changePoints = changesInRange.map((version) =>
+      this.toPricePoint(version),
+    );
     const stats = this.buildPriceStats(
       baselinePoint,
       changePoints,
@@ -238,6 +270,132 @@ export class StatisticsService {
     };
   }
 
+  async updatePurchaseEventExclusion(
+    eventId: number,
+    dto: UpdatePurchaseEventExclusionDto,
+    fromDateLocal: string,
+    toDateLocal: string,
+    timezone = 'UTC',
+  ) {
+    const event = await this.purchaseEventRepo.findOne({
+      where: { id: eventId },
+    });
+    if (!event) {
+      throw new NotFoundException(
+        `Purchase event with id ${eventId} not found`,
+      );
+    }
+
+    event.excludedFromStats = dto.excludedFromStats;
+    event.exclusionReason = dto.excludedFromStats
+      ? (dto.exclusionReason ?? null)
+      : null;
+    event.pricingStatus = dto.excludedFromStats
+      ? InventoryPurchasePricingStatus.EXCLUDED
+      : event.expenseAmount === 0
+        ? InventoryPurchasePricingStatus.FREE
+        : event.expenseAmount == null
+          ? InventoryPurchasePricingStatus.INCOMPLETE
+          : InventoryPurchasePricingStatus.COMPLETE;
+
+    await this.purchaseEventRepo.save(event);
+    return this.getTimeline(fromDateLocal, toDateLocal, timezone);
+  }
+
+  async correctProductPrice(dto: ProductPriceCorrectionDto, timezone = 'UTC') {
+    const zone = this.normalizeTimezone(timezone);
+    const effectiveFrom = this.parseDateBoundary(
+      dto.effectiveFrom,
+      zone,
+      'effectiveFrom',
+      'start',
+    );
+    const effectiveTo = dto.effectiveTo
+      ? this.parseDateBoundary(
+          dto.effectiveTo,
+          zone,
+          'effectiveTo',
+          'exclusiveEnd',
+        )
+      : null;
+    if (effectiveTo && effectiveTo <= effectiveFrom) {
+      throw new BadRequestException('effectiveTo must be after effectiveFrom');
+    }
+
+    const result = await this.dataSource.transaction(async (manager) => {
+      const product = await this.productPricingService.findProductOrFail(
+        dto.productId,
+        manager,
+      );
+      this.productPricingService.assertPricePayload(dto.price, dto.priceUnit);
+      await this.productPricingService.ensureBaselineVersion(
+        product,
+        manager,
+        effectiveFrom,
+      );
+
+      const restorePrice = effectiveTo
+        ? await this.productPricingService.resolvePriceAt(
+            product,
+            effectiveTo,
+            manager,
+          )
+        : null;
+      await this.productPricingService.createScheduledPriceVersion(
+        product,
+        dto.price,
+        dto.priceUnit,
+        effectiveFrom,
+        manager,
+      );
+
+      if (
+        effectiveTo &&
+        restorePrice?.price != null &&
+        restorePrice.priceUnit != null
+      ) {
+        await this.productPricingService.createScheduledPriceVersion(
+          product,
+          restorePrice.price,
+          restorePrice.priceUnit,
+          effectiveTo,
+          manager,
+        );
+      }
+
+      const currentPrice = await this.productPricingService.resolvePriceAt(
+        product,
+        new Date(),
+        manager,
+      );
+      product.price = currentPrice.price;
+      product.priceUnit = currentPrice.priceUnit;
+      await manager.getRepository(Product).save(product);
+
+      const recalculatedPurchaseCount = dto.recalculatePurchases
+        ? await this.recalculatePurchaseEventsForProduct(
+            manager,
+            product,
+            effectiveFrom,
+            effectiveTo,
+          )
+        : 0;
+
+      return { recalculatedPurchaseCount };
+    });
+
+    return {
+      productId: dto.productId,
+      priceHistory: await this.getProductPriceHistory(
+        dto.productId,
+        dto.effectiveFrom,
+        dto.effectiveTo || dto.effectiveFrom,
+        zone,
+      ),
+      recalculatedPurchaseCount: result.recalculatedPurchaseCount,
+    };
+  }
+
   private buildPriceChanges(
     baseline: ProductPricePoint | null,
     changes: ProductPricePoint[],
@@ -253,7 +411,9 @@ export class StatisticsService {
         previous &&
         previous.priceUnit === change.priceUnit &&
         previous.price !== 0
-          ? Math.round(((change.price - previous.price) / previous.price) * 10000) / 100
+          ? Math.round(
+              ((change.price - previous.price) / previous.price) * 10000,
+            ) / 100
           : null;
       const payload = {
         ...change,
@@ -278,28 +438,33 @@ export class StatisticsService {
     const isConsistent = units.size <= 1;
     const firstPoint = points[0] ?? null;
     const lastPoint = changes[changes.length - 1] ?? baseline;
-    const unit = isConsistent ? firstPoint?.priceUnit ?? currentPriceUnit ?? null : null;
-    const numericValues = isConsistent ? points.map((point) => point.price) : [];
+    const unit = isConsistent
+      ? (firstPoint?.priceUnit ?? currentPriceUnit ?? null)
+      : null;
+    const numericValues = isConsistent
+      ? points.map((point) => point.price)
+      : [];
 
     return {
       firstPrice: firstPoint?.price ?? currentPrice ?? null,
       lastPrice: lastPoint?.price ?? currentPrice ?? null,
       absoluteDelta:
-        isConsistent &&
-        firstPoint &&
-        lastPoint
+        isConsistent && firstPoint && lastPoint
           ? Math.round((lastPoint.price - firstPoint.price) * 100) / 100
           : null,
       relativeDeltaPct:
-        isConsistent &&
-        firstPoint &&
-        lastPoint &&
-        firstPoint.price !== 0
-          ? Math.round(((lastPoint.price - firstPoint.price) / firstPoint.price) * 10000) / 100
+        isConsistent && firstPoint && lastPoint && firstPoint.price !== 0
+          ? Math.round(
+              ((lastPoint.price - firstPoint.price) / firstPoint.price) * 10000,
+            ) / 100
           : null,
       changeCount: changes.length,
-      minPrice: numericValues.length ? Math.min(...numericValues) : currentPrice,
-      maxPrice: numericValues.length ? Math.max(...numericValues) : currentPrice,
+      minPrice: numericValues.length
+        ? Math.min(...numericValues)
+        : currentPrice,
+      maxPrice: numericValues.length
+        ? Math.max(...numericValues)
+        : currentPrice,
       priceUnit: unit,
       hasMixedUnits: !isConsistent,
     };
@@ -311,14 +476,89 @@ export class StatisticsService {
       price: version.price,
       priceUnit: version.priceUnit,
       effectiveFrom: version.effectiveFrom.toISOString(),
-      effectiveTo: version.effectiveTo ? version.effectiveTo.toISOString() : null,
+      effectiveTo: version.effectiveTo
+        ? version.effectiveTo.toISOString()
+        : null,
     };
+  }
+
+  private parseDateBoundary(
+    value: string,
+    zone: string,
+    field: string,
+    mode: 'start' | 'exclusiveEnd',
+  ): Date {
+    const normalized = this.validateDateLocal(value, field);
+    const parsed = DateTime.fromISO(normalized, { zone }).startOf('day');
+    return (mode === 'exclusiveEnd' ? parsed.plus({ days: 1 }) : parsed)
+      .toUTC()
+      .toJSDate();
+  }
+
+  private async recalculatePurchaseEventsForProduct(
+    manager: import('typeorm').EntityManager,
+    product: Product,
+    effectiveFrom: Date,
+    effectiveTo: Date | null,
+  ): Promise<number> {
+    const query = manager
+      .getRepository(InventoryPurchaseEvent)
+      .createQueryBuilder('event')
+      .where('event.productId = :productId', { productId: product.id })
+      .andWhere('event.occurredAt >= :effectiveFrom', { effectiveFrom })
+      .andWhere('event.excludedFromStats = false')
+      .andWhere('event.pricingStatus != :excludedStatus', {
+        excludedStatus: InventoryPurchasePricingStatus.EXCLUDED,
+      });
+
+    if (effectiveTo) {
+      query.andWhere('event.occurredAt < :effectiveTo', { effectiveTo });
+    }
+
+    const events = await query.getMany();
+    for (const event of events) {
+      if (event.pricingStatus === InventoryPurchasePricingStatus.FREE) {
+        event.priceSnapshot = null;
+        event.priceUnitSnapshot = null;
+        event.priceVersionId = null;
+        event.expenseAmount = 0;
+        continue;
+      }
+
+      const resolvedPrice = await this.productPricingService.resolvePriceAt(
+        product,
+        event.occurredAt,
+        manager,
+      );
+      const expenseAmount = resolveExpenseAmount({
+        price: resolvedPrice.price,
+        priceUnit: resolvedPrice.priceUnit,
+        qtyNormalized: event.qtyNormalized,
+        qtyInProductUnits: event.qtyInProductUnits,
+      });
+      event.priceSnapshot = resolvedPrice.price;
+      event.priceUnitSnapshot = resolvedPrice.priceUnit;
+      event.priceVersionId = resolvedPrice.activeVersion?.id ?? null;
+      event.expenseAmount = expenseAmount;
+      event.pricingStatus =
+        expenseAmount == null
+          ? InventoryPurchasePricingStatus.INCOMPLETE
+          : InventoryPurchasePricingStatus.COMPLETE;
+    }
+
+    if (events.length) {
+      await manager.getRepository(InventoryPurchaseEvent).save(events);
+    }
+
+    return events.length;
   }
 
   private validateDateLocal(value: string, field: string): string {
     const parsed = DateTime.fromISO(value);
     if (!parsed.isValid || value.length !== 10) {
-      throw new BadRequestException(`${field} must be a local date in YYYY-MM-DD format`);
+      throw new BadRequestException(
+        `${field} must be a local date in YYYY-MM-DD format`,
+      );
     }
     return parsed.toFormat('yyyy-LL-dd');
   }

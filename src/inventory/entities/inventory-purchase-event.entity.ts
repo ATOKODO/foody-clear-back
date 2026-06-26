@@ -13,6 +13,7 @@ import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-inp
 import { ProductPriceUnit } from 'src/product/enums/product-price-unit.enum';
 import { ProductPriceVersion } from 'src/product/entities/product-price-version.entity';
 import { InventoryPurchasePricingStatus } from '../enums/inventory-purchase-pricing-status.enum';
+import { PurchaseExclusionReason } from '../enums/purchase-exclusion-reason.enum';
 
 @Entity()
 @Index('IDX_inventory_purchase_event_occurred_at', ['occurredAt'])
@@ -83,6 +84,16 @@ export class InventoryPurchaseEvent {
     default: InventoryPurchasePricingStatus.COMPLETE,
   })
   pricingStatus: InventoryPurchasePricingStatus;
+
+  @Column('boolean', { default: false })
+  excludedFromStats: boolean;
+
+  @Column({
+    type: 'enum',
+    enum: PurchaseExclusionReason,
+    nullable: true,
+  })
+  exclusionReason: PurchaseExclusionReason | null;
 
   @Column({ type: 'timestamptz' })
   occurredAt: Date;

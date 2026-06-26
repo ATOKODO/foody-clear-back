@@ -1,5 +1,6 @@
 import { IsEnum, IsInt, IsNumber, IsOptional, Min } from 'class-validator';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
+import { PurchaseAccountingMode } from '../enums/purchase-accounting-mode.enum';
 
 export class InventoryProductQtyDto {
   @IsInt()
@@ -13,4 +14,8 @@ export class InventoryProductQtyDto {
   @IsOptional()
   @IsEnum(ProductQuantityInputUnit)
   qtyUnit?: ProductQuantityInputUnit;
+
+  @IsOptional()
+  @IsEnum(PurchaseAccountingMode)
+  purchaseAccountingMode?: PurchaseAccountingMode;
 }

@@ -22,6 +22,7 @@ import {
 import { ReconcileInventoryProductsDto } from './dto/reconcile-inventory-products.dto';
 import { InventoryPurchaseEvent } from './entities/inventory-purchase-event.entity';
 import { InventoryPurchasePricingStatus } from './enums/inventory-purchase-pricing-status.enum';
+import { PurchaseAccountingMode } from './enums/purchase-accounting-mode.enum';
 import { ProductPricingService } from 'src/product/product-pricing.service';
 import { resolveExpenseAmount } from 'src/product/product-price.util';
 
@@ -29,6 +30,7 @@ type RequestedStockItem = {
   productId: number;
   qty: number;
   qtyUnit?: ProductQuantityInputUnit;
+  purchaseAccountingMode?: PurchaseAccountingMode;
 };
 
 type ResolvedStockAdjustment = {
@@ -38,6 +40,7 @@ type ResolvedStockAdjustment = {
   qtyUnit: ProductQuantityInputUnit;
   qtyNormalized: number;
   qtyOnHandInUnits: number;
+  purchaseAccountingMode: PurchaseAccountingMode;
 };
 
 @Injectable()
@@ -62,7 +65,9 @@ export class InventoryService {
       const inventory = manager.getRepository(Inventory).create({
         name: createInventoryDto.name,
       });
-      const savedInventory = await manager.getRepository(Inventory).save(inventory);
+      const savedInventory = await manager
+        .getRepository(Inventory)
+        .save(inventory);
 
       const requested = this.buildRequestedStock(createInventoryDto);
       if (requested.length) {
@@ -143,7 +148,9 @@ export class InventoryService {
         false,
       );
       if (!idsToDelete.length && !requestedAdjustments.length) {
-        throw new BadRequestException('Provide productIds or products to remove');
+        throw new BadRequestException(
+          'Provide productIds or products to remove',
+        );
       }
 
       const deletedProductIds = await this.removeStock(
@@ -178,7 +185,10 @@ export class InventoryService {
       );
 
       const occurredAt = new Date();
-      const adjustments = await this.resolveStockAdjustments(manager, requested);
+      const adjustments = await this.resolveStockAdjustments(
+        manager,
+        requested,
+      );
       const desiredByProductId = new Map(
         adjustments.map((item) => [item.productId, item]),
       );
@@ -191,10 +201,7 @@ export class InventoryService {
         currentRows.map((row) => [row.productId, row]),
       );
       const allProductIds = Array.from(
-        new Set([
-          ...desiredByProductId.keys(),
-          ...currentByProductId.keys(),
-        ]),
+        new Set([...desiredByProductId.keys(), ...currentByProductId.keys()]),
       ).sort((left, right) => left - right);
 
       const toSave: InventoryProduct[] = [];
@@ -207,7 +214,9 @@ export class InventoryService {
         const currentUnits = current?.qtyOnHandInUnits ?? 0;
         const nextNormalized = desired?.qtyNormalized ?? 0;
         const nextUnits = desired?.qtyOnHandInUnits ?? 0;
-        const deltaNormalized = clampNearZero(nextNormalized - currentNormalized);
+        const deltaNormalized = clampNearZero(
+          nextNormalized - currentNormalized,
+        );
         const deltaUnits = clampNearZero(nextUnits - currentUnits);
 
         if (desired) {
@@ -232,12 +241,19 @@ export class InventoryService {
         }
 
         if (deltaNormalized > 0 && desired) {
-          await this.recordPurchaseEvent(manager, inventory, desired.product, {
-            qty: deltaUnits,
-            qtyUnit: ProductQuantityInputUnit.UNIT,
-            qtyNormalized: deltaNormalized,
-            qtyOnHandInUnits: deltaUnits,
-          }, occurredAt);
+          await this.recordPurchaseEvent(
+            manager,
+            inventory,
+            desired.product,
+            {
+              qty: deltaUnits,
+              qtyUnit: ProductQuantityInputUnit.UNIT,
+              qtyNormalized: deltaNormalized,
+              qtyOnHandInUnits: deltaUnits,
+              purchaseAccountingMode: PurchaseAccountingMode.PAID,
+            },
+            occurredAt,
+          );
         }
       }
 
@@ -267,9 +283,8 @@ export class InventoryService {
     id: number,
     manager?: EntityManager,
   ): Promise<Inventory> {
-    const inventory = await (manager
-      ? manager.getRepository(Inventory)
-      : this.inventoryRepo
+    const inventory = await (
+      manager ? manager.getRepository(Inventory) : this.inventoryRepo
     ).findOne({
       where: { id },
     });
@@ -285,9 +300,8 @@ export class InventoryService {
     id: number,
     manager?: EntityManager,
   ): Promise<Inventory> {
-    const inventory = await (manager
-      ? manager.getRepository(Inventory)
-      : this.inventoryRepo
+    const inventory = await (
+      manager ? manager.getRepository(Inventory) : this.inventoryRepo
     ).findOne({
       where: { id },
       relations: ['inventoryProducts', 'inventoryProducts.product'],
@@ -323,6 +337,7 @@ export class InventoryService {
         productId: item.productId,
         qty: item.qty,
         qtyUnit: item.qtyUnit,
+        purchaseAccountingMode: item.purchaseAccountingMode,
       });
     });
 
@@ -517,6 +532,10 @@ export class InventoryService {
         qtyUnit,
         qtyNormalized,
         qtyOnHandInUnits,
+        purchaseAccountingMode: this.resolveDefaultPurchaseAccountingMode(
+          item.purchaseAccountingMode,
+          product,
+        ),
       });
     });
 
@@ -532,7 +551,9 @@ export class InventoryService {
       return [];
     }
 
-    const products = await manager.getRepository(Product).findBy({ id: In(uniqueIds) });
+    const products = await manager
+      .getRepository(Product)
+      .findBy({ id: In(uniqueIds) });
 
     if (products.length !== uniqueIds.length) {
       const foundIds = new Set(products.map((product) => product.id));
@@ -551,21 +572,36 @@ export class InventoryService {
     product: Product,
     adjustment: Pick<
       ResolvedStockAdjustment,
-      'qty' | 'qtyUnit' | 'qtyNormalized' | 'qtyOnHandInUnits'
+      | 'qty'
+      | 'qtyUnit'
+      | 'qtyNormalized'
+      | 'qtyOnHandInUnits'
+      | 'purchaseAccountingMode'
     >,
     occurredAt: Date,
   ): Promise<void> {
+    if (adjustment.purchaseAccountingMode === PurchaseAccountingMode.EXCLUDED) {
+      return;
+    }
+
     const resolvedPrice = await this.productPricingService.resolvePriceAt(
       product,
       occurredAt,
       manager,
     );
-    const expenseAmount = resolveExpenseAmount({
-      price: resolvedPrice.price,
-      priceUnit: resolvedPrice.priceUnit,
-      qtyNormalized: adjustment.qtyNormalized,
-      qtyInProductUnits: adjustment.qtyOnHandInUnits,
-    });
+    const expenseAmount =
+      adjustment.purchaseAccountingMode === PurchaseAccountingMode.FREE
+        ? 0
+        : resolveExpenseAmount({
+            price: resolvedPrice.price,
+            priceUnit: resolvedPrice.priceUnit,
+            qtyNormalized: adjustment.qtyNormalized,
+            qtyInProductUnits: adjustment.qtyOnHandInUnits,
+          });
+    const pricingStatus = this.resolvePurchasePricingStatus(
+      adjustment.purchaseAccountingMode,
+      expenseAmount,
+    );
 
     const purchaseEvent = manager.getRepository(InventoryPurchaseEvent).create({
       inventoryId: inventory.id,
@@ -580,13 +616,42 @@ export class InventoryService {
       priceUnitSnapshot: resolvedPrice.priceUnit,
       priceVersionId: resolvedPrice.activeVersion?.id ?? null,
       expenseAmount,
-      pricingStatus:
-        expenseAmount == null
-          ? InventoryPurchasePricingStatus.INCOMPLETE
-          : InventoryPurchasePricingStatus.COMPLETE,
+      pricingStatus,
+      excludedFromStats: false,
+      exclusionReason: null,
       occurredAt,
     });
 
     await manager.getRepository(InventoryPurchaseEvent).save(purchaseEvent);
+  }
+
+  private resolveDefaultPurchaseAccountingMode(
+    value: PurchaseAccountingMode | undefined,
+    product: Product,
+  ): PurchaseAccountingMode {
+    if (
+      value === PurchaseAccountingMode.PAID ||
+      value === PurchaseAccountingMode.FREE ||
+      value === PurchaseAccountingMode.EXCLUDED
+    ) {
+      return value;
+    }
+
+    return product.price == null
+      ? PurchaseAccountingMode.FREE
+      : PurchaseAccountingMode.PAID;
+  }
+
+  private resolvePurchasePricingStatus(
+    mode: PurchaseAccountingMode,
+    expenseAmount: number | null,
+  ): InventoryPurchasePricingStatus {
+    if (mode === PurchaseAccountingMode.FREE) {
+      return InventoryPurchasePricingStatus.FREE;
+    }
+
+    return expenseAmount == null
+      ? InventoryPurchasePricingStatus.INCOMPLETE
+      : InventoryPurchasePricingStatus.COMPLETE;
   }
 }
