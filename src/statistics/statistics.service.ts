@@ -141,25 +141,38 @@ export class StatisticsService {
       expenseByDate.set(dateLocal, current);
     });
 
-    const days: Array<Record<string, unknown>> = [];
-    let totalAmount = 0;
-    let purchaseCount = 0;
-    let incompletePurchaseCount = 0;
+    const dateLocals: string[] = [];
     let cursor = DateTime.fromISO(normalizedFrom);
     const end = DateTime.fromISO(normalizedTo);
 
     while (cursor <= end) {
-      const dateLocal = cursor.toFormat('yyyy-LL-dd');
+      dateLocals.push(cursor.toFormat('yyyy-LL-dd'));
+      cursor = cursor.plus({ days: 1 });
+    }
+
+    const inputDays = await Promise.all(
+      dateLocals.map(
+        (dateLocal) =>
+          this.inputDayService.getInputDay(
+            dateLocal,
+            zone,
+          ) as Promise<InputDaySnapshot>,
+      ),
+    );
+
+    const days: Array<Record<string, unknown>> = [];
+    let totalAmount = 0;
+    let purchaseCount = 0;
+    let incompletePurchaseCount = 0;
+
+    dateLocals.forEach((dateLocal, index) => {
       const expense = expenseByDate.get(dateLocal) ?? {
         totalAmount: 0,
         purchaseCount: 0,
         incompletePurchaseCount: 0,
         events: [],
       };
-      const inputDay = (await this.inputDayService.getInputDay(
-        dateLocal,
-        zone,
-      )) as InputDaySnapshot;
+      const inputDay = inputDays[index];
       totalAmount = Math.round((totalAmount + expense.totalAmount) * 100) / 100;
       purchaseCount += expense.purchaseCount;
       incompletePurchaseCount += expense.incompletePurchaseCount;
@@ -179,9 +192,7 @@ export class StatisticsService {
           itemCount: inputDay.items.length,
         },
       });
-
-      cursor = cursor.plus({ days: 1 });
-    }
+    });
 
     return {
       fromDateLocal: normalizedFrom,
