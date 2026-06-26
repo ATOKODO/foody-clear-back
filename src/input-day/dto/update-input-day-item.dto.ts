@@ -1,12 +1,15 @@
 import {
+  ArrayNotEmpty,
   IsDateString,
   IsEnum,
+  IsArray,
   IsInt,
   IsNumber,
   IsOptional,
   IsString,
   Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 
 export class UpdateInputDayItemDto {
@@ -14,6 +17,14 @@ export class UpdateInputDayItemDto {
   @IsInt()
   @Min(1)
   productId?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  @Type(() => Number)
+  inventoryIds?: number[];
 
   @IsOptional()
   @IsInt()
