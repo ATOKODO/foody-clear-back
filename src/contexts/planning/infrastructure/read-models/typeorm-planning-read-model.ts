@@ -1,6 +1,6 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Between, Repository } from 'typeorm';
 import { DateTime } from 'luxon';
 import { InputDay } from 'src/input-day/entities/input-day.entity';
 import { InputDayItem } from 'src/input-day/entities/input-day-item.entity';
@@ -144,20 +144,61 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
   async getInputMonth(dateLocal: string, timezone = 'UTC'): Promise<unknown> {
     const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
     const monthStart = DateTime.fromISO(normalizedDateLocal).startOf('month');
+    const monthEnd = monthStart.endOf('month');
+    const startDateLocal = monthStart.toFormat('yyyy-LL-dd');
+    const endDateLocal = monthEnd.toFormat('yyyy-LL-dd');
     const daysInMonth = monthStart.daysInMonth ?? 0;
+    const dateLocals = Array.from({ length: daysInMonth }, (_, offset) =>
+      monthStart.plus({ days: offset }).toFormat('yyyy-LL-dd'),
+    );
+
+    const [inputDays, assignments, monthItems] = await Promise.all([
+      this.inputDayRepo.find({
+        where: {
+          dateLocal: Between(startDateLocal, endDateLocal),
+        },
+        relations: {
+          manualTemplate: {
+            items: {
+              slot: true,
+              product: {
+                nutritionValues: true,
+              },
+            },
+          },
+        },
+      }),
+      this.findAssignmentsInRange(startDateLocal, endDateLocal),
+      this.findItemsInRange(startDateLocal, endDateLocal),
+    ]);
+
+    const inputDayByDate = new Map(
+      inputDays.map((inputDay) => [inputDay.dateLocal, inputDay] as const),
+    );
+    const itemsByDate = this.groupItemsByDate(monthItems);
 
     const days = await Promise.all(
-      Array.from({ length: daysInMonth }, (_, offset) =>
-        this.buildInputDayResponse(
-          monthStart.plus({ days: offset }).toFormat('yyyy-LL-dd'),
+      dateLocals.map((dayLocal) => {
+        const assignment = this.findAssignmentForDate(assignments, dayLocal);
+        const context = this.buildDayContext(
+          dayLocal,
+          inputDayByDate.get(dayLocal) ?? null,
+          assignment,
+        );
+
+        return this.composeInputDayResponse(
+          dayLocal,
           timezone,
-        ),
-      ),
+          context,
+          itemsByDate.get(dayLocal) ?? [],
+          { includeTemplateStock: false },
+        );
+      }),
     );
 
     return {
-      startDateLocal: monthStart.toFormat('yyyy-LL-dd'),
-      endDateLocal: monthStart.endOf('month').toFormat('yyyy-LL-dd'),
+      startDateLocal,
+      endDateLocal,
       timezone,
       days,
     };
@@ -207,10 +248,18 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       .addOrderBy('assignment.id', 'DESC')
       .getOne();
 
+    return this.buildDayContext(dateLocal, inputDay ?? null, assignment);
+  }
+
+  private buildDayContext(
+    dateLocal: string,
+    inputDay: InputDay | null,
+    assignment: CycleAssignment | null,
+  ): DayContext {
     if (!assignment) {
       const manualTemplate = inputDay?.manualTemplate ?? null;
       return {
-        inputDay: inputDay ?? null,
+        inputDay,
         assignment: null,
         daySet: null,
         dayIndex: null,
@@ -246,7 +295,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       .map((slot) => this.buildSlotDescriptor(slot));
 
     return {
-      inputDay: inputDay ?? null,
+      inputDay,
       assignment,
       daySet: activeDaySet,
       dayIndex,
@@ -276,6 +325,104 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       .orderBy('item.id', 'ASC')
       .getMany();
 
+    return this.composeInputDayResponse(dateLocal, timezone, context, allItems);
+  }
+
+  private async findAssignmentsInRange(
+    fromDateLocal: string,
+    toDateLocal: string,
+  ): Promise<CycleAssignment[]> {
+    return this.assignmentRepo
+      .createQueryBuilder('assignment')
+      .leftJoinAndSelect('assignment.cycle', 'cycle')
+      .leftJoinAndSelect('cycle.nutritionValues', 'cycleNutritionValues')
+      .leftJoinAndSelect('cycle.slots', 'cycleDefaultSlot')
+      .leftJoinAndSelect(
+        'cycleDefaultSlot.nutritionValues',
+        'cycleDefaultSlotNutritionValues',
+      )
+      .leftJoinAndSelect('cycle.daySets', 'daySet')
+      .leftJoinAndSelect('daySet.nutritionValues', 'daySetNutritionValues')
+      .leftJoinAndSelect('daySet.slots', 'slot')
+      .leftJoinAndSelect('slot.nutritionValues', 'slotNutritionValues')
+      .leftJoinAndSelect('daySet.template', 'daySetTemplate')
+      .leftJoinAndSelect('daySetTemplate.items', 'daySetTemplateItems')
+      .leftJoinAndSelect('daySetTemplateItems.slot', 'daySetTemplateItemSlot')
+      .leftJoinAndSelect(
+        'daySetTemplateItems.product',
+        'daySetTemplateItemProduct',
+      )
+      .leftJoinAndSelect(
+        'daySetTemplateItemProduct.nutritionValues',
+        'daySetTemplateItemNutritionValues',
+      )
+      .where('assignment.startDateLocal <= :toDateLocal', { toDateLocal })
+      .andWhere('assignment.endDateLocal >= :fromDateLocal', {
+        fromDateLocal,
+      })
+      .orderBy('assignment.startDateLocal', 'DESC')
+      .addOrderBy('assignment.id', 'DESC')
+      .getMany();
+  }
+
+  private findAssignmentForDate(
+    assignments: CycleAssignment[],
+    dateLocal: string,
+  ): CycleAssignment | null {
+    return (
+      assignments.find(
+        (assignment) =>
+          assignment.startDateLocal <= dateLocal &&
+          assignment.endDateLocal >= dateLocal,
+      ) ?? null
+    );
+  }
+
+  private async findItemsInRange(
+    fromDateLocal: string,
+    toDateLocal: string,
+  ): Promise<InputDayItem[]> {
+    return this.inputDayItemRepo
+      .createQueryBuilder('item')
+      .leftJoinAndSelect('item.inputDay', 'inputDay')
+      .leftJoinAndSelect('item.slot', 'slot')
+      .leftJoinAndSelect('item.product', 'product')
+      .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
+      .leftJoinAndSelect('item.inventory', 'inventory')
+      .leftJoinAndSelect('item.templateItem', 'templateItem')
+      .where('inputDay.dateLocal >= :fromDateLocal', { fromDateLocal })
+      .andWhere('inputDay.dateLocal <= :toDateLocal', { toDateLocal })
+      .orderBy('inputDay.dateLocal', 'ASC')
+      .addOrderBy('item.id', 'ASC')
+      .getMany();
+  }
+
+  private groupItemsByDate(
+    items: InputDayItem[],
+  ): Map<string, InputDayItem[]> {
+    const itemsByDate = new Map<string, InputDayItem[]>();
+
+    items.forEach((item) => {
+      const dateLocal = item.inputDay?.dateLocal;
+      if (!dateLocal) {
+        return;
+      }
+
+      const dateItems = itemsByDate.get(dateLocal) ?? [];
+      dateItems.push(item);
+      itemsByDate.set(dateLocal, dateItems);
+    });
+
+    return itemsByDate;
+  }
+
+  private async composeInputDayResponse(
+    dateLocal: string,
+    timezone: string,
+    context: DayContext,
+    allItems: InputDayItem[],
+    options: { includeTemplateStock?: boolean } = {},
+  ) {
     const orderedSlots = [...context.slots].sort(
       (left, right) =>
         left.sortOrder - right.sortOrder ||
@@ -335,6 +482,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     const templateItems = await this.buildInputDayTemplateItems(
       context.template,
       allItems,
+      { includeStock: options.includeTemplateStock ?? true },
     );
     const pendingTemplateItems = templateItems.filter(
       (item) => item.status === 'pending',
@@ -466,6 +614,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
   private async buildInputDayTemplateItems(
     template: Template | null,
     items: InputDayItem[],
+    options: { includeStock: boolean } = { includeStock: true },
   ): Promise<InputDayTemplateItemSummary[]> {
     if (!template) {
       return [];
@@ -475,10 +624,12 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     const productIds = Array.from(
       new Set(templateItems.map((item) => item.product.id)),
     );
-    const [inventories, availabilities] = await Promise.all([
-      this.inventoryStockPort.listInventories(),
-      this.inventoryStockPort.getAvailability(productIds),
-    ]);
+    const [inventories, availabilities] = options.includeStock
+      ? await Promise.all([
+          this.inventoryStockPort.listInventories(),
+          this.inventoryStockPort.getAvailability(productIds),
+        ])
+      : [[], [] as ProductStockAvailability[]];
     const availabilityByProductId = new Map(
       availabilities.map((availability) => [
         availability.productId,
@@ -502,9 +653,9 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     return templateItems.map((templateItem) => {
       const qtyNormalized =
         this.resolveStoredTemplateQtyNormalized(templateItem);
-      const stock =
-        availabilityByProductId.get(templateItem.product.id) ??
+      const availability = availabilityByProductId.get(templateItem.product.id) ??
         this.buildEmptyAvailability(templateItem.product.id, inventories);
+      const stock = this.buildTemplateStockSummary(qtyNormalized, availability);
       const convertedItem =
         convertedItemByTemplateItemId.get(templateItem.id) ?? null;
 
@@ -520,17 +671,8 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
         preferredTime: templateItem.preferredTime || '06:00:00',
         status: convertedItem ? 'converted' : 'pending',
         convertedItemId: convertedItem?.id ?? null,
-        stockAvailability: {
-          enoughStock: stock.totalAvailableNormalized >= qtyNormalized,
-          totalAvailableNormalized: this.roundNumber(
-            stock.totalAvailableNormalized,
-          ),
-          requestedQtyNormalized: this.roundNumber(qtyNormalized),
-        },
-        stockByInventory: stock.stockByInventory.map((entry) => ({
-          ...entry,
-          enoughStock: entry.qtyAvailableNormalized >= qtyNormalized,
-        })),
+        stockAvailability: stock.stockAvailability,
+        stockByInventory: stock.stockByInventory,
         nutritionValue: this.nutritionAccumulator.computeItemNutritionValue(
           templateItem.product.nutritionValues,
           qtyNormalized,
@@ -550,6 +692,28 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
         inventoryId: inventory.inventoryId,
         inventoryName: inventory.inventoryName,
         qtyAvailableNormalized: 0,
+      })),
+    };
+  }
+
+  private buildTemplateStockSummary(
+    qtyNormalized: number,
+    stock: ProductStockAvailability,
+  ): Pick<
+    InputDayTemplateItemSummary,
+    'stockAvailability' | 'stockByInventory'
+  > {
+    return {
+      stockAvailability: {
+        enoughStock: stock.totalAvailableNormalized >= qtyNormalized,
+        totalAvailableNormalized: this.roundNumber(
+          stock.totalAvailableNormalized,
+        ),
+        requestedQtyNormalized: this.roundNumber(qtyNormalized),
+      },
+      stockByInventory: stock.stockByInventory.map((entry) => ({
+        ...entry,
+        enoughStock: entry.qtyAvailableNormalized >= qtyNormalized,
       })),
     };
   }

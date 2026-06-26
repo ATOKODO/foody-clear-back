@@ -20,6 +20,7 @@ describe('CycleService', () => {
     find: jest.Mock;
     findOne: jest.Mock;
     delete: jest.Mock;
+    createQueryBuilder: jest.Mock;
   };
   let daySetRepo: {
     findBy: jest.Mock;
@@ -49,6 +50,7 @@ describe('CycleService', () => {
       find: jest.fn(),
       findOne: jest.fn(),
       delete: jest.fn(),
+      createQueryBuilder: jest.fn(),
     };
 
     daySetRepo = {
@@ -495,7 +497,7 @@ describe('CycleService', () => {
   });
 
   it('returns durationDays and ordered daySetOrder on findAll with legacy fallback', async () => {
-    cycleRepo.find.mockResolvedValue([
+    const queryBuilder = createCycleListQueryBuilder([
       {
         id: 11,
         title: 'Cycle legacy',
@@ -510,8 +512,9 @@ describe('CycleService', () => {
           { id: 3, title: 'Jour 3' },
         ],
         assignments: [],
-      },
-    ] as unknown as Cycle[]);
+      } as unknown as Cycle,
+    ]);
+    cycleRepo.createQueryBuilder.mockReturnValue(queryBuilder);
 
     const [result] = await service.findAll();
 
@@ -523,6 +526,15 @@ describe('CycleService', () => {
     ]);
     expect(result.daySets.map((daySet) => daySet.id)).toEqual([9, 3]);
   });
+
+  function createCycleListQueryBuilder(cycles: Cycle[]) {
+    return {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(cycles),
+    };
+  }
 
   function createAssignmentQueryBuilder(assignments: CycleAssignment[]) {
     return {

@@ -38,8 +38,12 @@ type CycleAssignmentRescheduleOptions = {
   effectiveDateLocal: string;
 };
 
+const CYCLE_LIST_CACHE_TTL_MS = 60_000;
+
 @Injectable()
 export class CycleService {
+  private cycleListCache: { expiresAt: number; value: Cycle[] } | null = null;
+
   constructor(
     private readonly dataSource: DataSource,
 
@@ -57,12 +61,42 @@ export class CycleService {
     const normalizedPayload = await this.normalizeCyclePayload(createCycleDto);
     const cycle = this.cycleRepo.create(normalizedPayload);
     const savedCycle = await this.cycleRepo.save(cycle);
+    this.invalidateCycleListCache();
     return this.normalizeCycle(savedCycle);
   }
 
   async findAll(): Promise<Cycle[]> {
-    const cycles = await this.cycleRepo.find();
-    return cycles.map((cycle) => this.normalizeCycle(cycle));
+    if (
+      this.cycleListCache &&
+      this.cycleListCache.expiresAt > Date.now()
+    ) {
+      return this.cycleListCache.value;
+    }
+
+    const cycles = await this.cycleRepo
+      .createQueryBuilder('cycle')
+      .leftJoinAndSelect('cycle.nutritionValues', 'cycleNutritionValues')
+      .leftJoinAndSelect('cycle.daySets', 'daySet')
+      .leftJoinAndSelect('daySet.nutritionValues', 'daySetNutritionValues')
+      .leftJoinAndSelect('daySet.slots', 'daySetSlot')
+      .leftJoinAndSelect('daySetSlot.nutritionValues', 'daySetSlotNutritionValues')
+      .leftJoinAndSelect('cycle.slots', 'cycleSlot')
+      .leftJoinAndSelect('cycleSlot.nutritionValues', 'cycleSlotNutritionValues')
+      .orderBy('cycle.id', 'ASC')
+      .addOrderBy('daySet.id', 'ASC')
+      .addOrderBy('daySetSlot.sortOrder', 'ASC')
+      .addOrderBy('daySetSlot.id', 'ASC')
+      .addOrderBy('cycleSlot.sortOrder', 'ASC')
+      .addOrderBy('cycleSlot.id', 'ASC')
+      .getMany();
+
+    const normalizedCycles = cycles.map((cycle) => this.normalizeCycle(cycle));
+    this.cycleListCache = {
+      expiresAt: Date.now() + CYCLE_LIST_CACHE_TTL_MS,
+      value: normalizedCycles,
+    };
+
+    return normalizedCycles;
   }
 
   async findOne(id: number): Promise<Cycle> {
@@ -93,6 +127,7 @@ export class CycleService {
         );
       }
 
+      this.invalidateCycleListCache();
       return this.normalizeCycle(savedCycle);
     });
   }
@@ -102,6 +137,12 @@ export class CycleService {
     if (result.affected === 0) {
       throw new NotFoundException(`Cycle with id ${id} not found`);
     }
+
+    this.invalidateCycleListCache();
+  }
+
+  private invalidateCycleListCache(): void {
+    this.cycleListCache = null;
   }
 
   private async findOneEntity(
