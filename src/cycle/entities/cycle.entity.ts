@@ -1,8 +1,10 @@
 import {
   Column,
   Entity,
+  JoinColumn,
   JoinTable,
   ManyToMany,
+  ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
@@ -10,6 +12,7 @@ import { DaySet } from '../../day-set/entities/day-set.entity';
 import { CycleAssignment } from '../../cycle-assignment/entities/cycle-assignment.entity';
 import { NutritionValue } from '../../nutrition-value/entities/nutrition-value.entity';
 import { Slot } from '../../slot/entities/slot.entity';
+import { Template } from '../../template/entities/template.entity';
 
 export enum CycleDurationType {
   JOUR = 'jour',
@@ -70,6 +73,17 @@ export class Cycle {
   @ManyToMany(() => Slot, { eager: true })
   @JoinTable({ name: 'cycle_default_slots' })
   slots: Slot[];
+
+  @Column({ nullable: true })
+  defaultTemplateId: number | null;
+
+  @ManyToOne(() => Template, (template) => template.defaultCycles, {
+    nullable: true,
+    eager: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({ name: 'defaultTemplateId' })
+  defaultTemplate: Template | null;
 
   @OneToMany(() => CycleAssignment, (assignment) => assignment.cycle)
   assignments: CycleAssignment[];

@@ -783,6 +783,10 @@ describe('InputDayService', () => {
           .mockReturnValue(createAssignmentQueryBuilder(null)),
         ...(overrides.assignmentRepo ?? {}),
       } as never,
+      {
+        findOne: jest.fn().mockResolvedValue(null),
+        ...(overrides.templateRepo ?? {}),
+      } as never,
       inventoryStockPort as never,
     );
 

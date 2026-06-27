@@ -27,7 +27,7 @@ import { LocalDate } from '../../domain/value-objects/local-date';
 import { CycleAggregate } from '../../domain/aggregates/cycle.aggregate';
 
 type DayTargetSource = 'daySet' | 'cycle' | 'none';
-type TemplateAssociationSource = 'manual' | 'daySet' | 'none';
+type TemplateAssociationSource = 'manual' | 'daySet' | 'cycle' | 'none';
 
 type SlotDescriptor = {
   slotId: number | null;
@@ -107,6 +107,9 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
 
     @InjectRepository(CycleAssignment)
     private readonly assignmentRepo: Repository<CycleAssignment>,
+
+    @InjectRepository(Template)
+    private readonly templateRepo: Repository<Template>,
 
     @Inject(INVENTORY_STOCK_PORT)
     private readonly inventoryStockPort: InventoryStockPort,
@@ -227,21 +230,12 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
         'cycleDefaultSlot.nutritionValues',
         'cycleDefaultSlotNutritionValues',
       )
+      .leftJoinAndSelect('cycle.defaultTemplate', 'cycleDefaultTemplate')
       .leftJoinAndSelect('cycle.daySets', 'daySet')
       .leftJoinAndSelect('daySet.nutritionValues', 'daySetNutritionValues')
       .leftJoinAndSelect('daySet.slots', 'slot')
       .leftJoinAndSelect('slot.nutritionValues', 'slotNutritionValues')
       .leftJoinAndSelect('daySet.template', 'daySetTemplate')
-      .leftJoinAndSelect('daySetTemplate.items', 'daySetTemplateItems')
-      .leftJoinAndSelect('daySetTemplateItems.slot', 'daySetTemplateItemSlot')
-      .leftJoinAndSelect(
-        'daySetTemplateItems.product',
-        'daySetTemplateItemProduct',
-      )
-      .leftJoinAndSelect(
-        'daySetTemplateItemProduct.nutritionValues',
-        'daySetTemplateItemNutritionValues',
-      )
       .where('assignment.startDateLocal <= :dateLocal', { dateLocal })
       .andWhere('assignment.endDateLocal >= :dateLocal', { dateLocal })
       .orderBy('assignment.startDateLocal', 'DESC')
@@ -294,6 +288,20 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       )
       .map((slot) => this.buildSlotDescriptor(slot));
 
+    const cycleDefaultTemplate =
+      activeDaySet === null ? (assignment.cycle.defaultTemplate ?? null) : null;
+    const template =
+      inputDay?.manualTemplate ??
+      activeDaySet?.template ??
+      cycleDefaultTemplate;
+    const templateSource = inputDay?.manualTemplate
+      ? 'manual'
+      : activeDaySet?.template
+        ? 'daySet'
+        : cycleDefaultTemplate
+          ? 'cycle'
+          : 'none';
+
     return {
       inputDay,
       assignment,
@@ -301,12 +309,8 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       dayIndex,
       slots,
       cycleTargets: this.resolveCycleTargets(assignment),
-      template: inputDay?.manualTemplate ?? activeDaySet?.template ?? null,
-      templateSource: inputDay?.manualTemplate
-        ? 'manual'
-        : activeDaySet?.template
-          ? 'daySet'
-          : 'none',
+      template,
+      templateSource,
     };
   }
 
@@ -341,21 +345,12 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
         'cycleDefaultSlot.nutritionValues',
         'cycleDefaultSlotNutritionValues',
       )
+      .leftJoinAndSelect('cycle.defaultTemplate', 'cycleDefaultTemplate')
       .leftJoinAndSelect('cycle.daySets', 'daySet')
       .leftJoinAndSelect('daySet.nutritionValues', 'daySetNutritionValues')
       .leftJoinAndSelect('daySet.slots', 'slot')
       .leftJoinAndSelect('slot.nutritionValues', 'slotNutritionValues')
       .leftJoinAndSelect('daySet.template', 'daySetTemplate')
-      .leftJoinAndSelect('daySetTemplate.items', 'daySetTemplateItems')
-      .leftJoinAndSelect('daySetTemplateItems.slot', 'daySetTemplateItemSlot')
-      .leftJoinAndSelect(
-        'daySetTemplateItems.product',
-        'daySetTemplateItemProduct',
-      )
-      .leftJoinAndSelect(
-        'daySetTemplateItemProduct.nutritionValues',
-        'daySetTemplateItemNutritionValues',
-      )
       .where('assignment.startDateLocal <= :toDateLocal', { toDateLocal })
       .andWhere('assignment.endDateLocal >= :fromDateLocal', {
         fromDateLocal,
@@ -397,9 +392,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       .getMany();
   }
 
-  private groupItemsByDate(
-    items: InputDayItem[],
-  ): Map<string, InputDayItem[]> {
+  private groupItemsByDate(items: InputDayItem[]): Map<string, InputDayItem[]> {
     const itemsByDate = new Map<string, InputDayItem[]>();
 
     items.forEach((item) => {
@@ -620,7 +613,8 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       return [];
     }
 
-    const templateItems = template.items ?? [];
+    const hydratedTemplate = await this.loadTemplateItems(template);
+    const templateItems = hydratedTemplate.items ?? [];
     const productIds = Array.from(
       new Set(templateItems.map((item) => item.product.id)),
     );
@@ -653,7 +647,8 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     return templateItems.map((templateItem) => {
       const qtyNormalized =
         this.resolveStoredTemplateQtyNormalized(templateItem);
-      const availability = availabilityByProductId.get(templateItem.product.id) ??
+      const availability =
+        availabilityByProductId.get(templateItem.product.id) ??
         this.buildEmptyAvailability(templateItem.product.id, inventories);
       const stock = this.buildTemplateStockSummary(qtyNormalized, availability);
       const convertedItem =
@@ -679,6 +674,29 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
         ),
       };
     });
+  }
+
+  private async loadTemplateItems(template: Template): Promise<Template> {
+    const hasLoadedItems = (template.items ?? []).every(
+      (item) => item.product?.nutritionValues,
+    );
+    if (hasLoadedItems && Array.isArray(template.items)) {
+      return template;
+    }
+
+    return (
+      (await this.templateRepo.findOne({
+        where: { id: template.id },
+        relations: {
+          items: {
+            slot: true,
+            product: {
+              nutritionValues: true,
+            },
+          },
+        },
+      })) ?? template
+    );
   }
 
   private buildEmptyAvailability(

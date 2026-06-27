@@ -9,6 +9,7 @@ import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
 import { Slot } from 'src/slot/entities/slot.entity';
+import { Template } from 'src/template/entities/template.entity';
 import { CreateCycleDto } from './dto/create-cycle.dto';
 import {
   CycleAssignmentGapMode,
@@ -55,6 +56,9 @@ export class CycleService {
 
     @InjectRepository(Slot)
     private readonly slotRepo: Repository<Slot>,
+
+    @InjectRepository(Template)
+    private readonly templateRepo: Repository<Template>,
   ) {}
 
   async create(createCycleDto: CreateCycleDto): Promise<Cycle> {
@@ -66,10 +70,7 @@ export class CycleService {
   }
 
   async findAll(): Promise<Cycle[]> {
-    if (
-      this.cycleListCache &&
-      this.cycleListCache.expiresAt > Date.now()
-    ) {
+    if (this.cycleListCache && this.cycleListCache.expiresAt > Date.now()) {
       return this.cycleListCache.value;
     }
 
@@ -79,9 +80,16 @@ export class CycleService {
       .leftJoinAndSelect('cycle.daySets', 'daySet')
       .leftJoinAndSelect('daySet.nutritionValues', 'daySetNutritionValues')
       .leftJoinAndSelect('daySet.slots', 'daySetSlot')
-      .leftJoinAndSelect('daySetSlot.nutritionValues', 'daySetSlotNutritionValues')
+      .leftJoinAndSelect(
+        'daySetSlot.nutritionValues',
+        'daySetSlotNutritionValues',
+      )
       .leftJoinAndSelect('cycle.slots', 'cycleSlot')
-      .leftJoinAndSelect('cycleSlot.nutritionValues', 'cycleSlotNutritionValues')
+      .leftJoinAndSelect(
+        'cycleSlot.nutritionValues',
+        'cycleSlotNutritionValues',
+      )
+      .leftJoinAndSelect('cycle.defaultTemplate', 'cycleDefaultTemplate')
       .orderBy('cycle.id', 'ASC')
       .addOrderBy('daySet.id', 'ASC')
       .addOrderBy('daySetSlot.sortOrder', 'ASC')
@@ -154,7 +162,12 @@ export class CycleService {
     if (!lock) {
       const cycle = await repo.findOne({
         where: { id },
-        relations: { daySets: true, nutritionValues: true, slots: true },
+        relations: {
+          daySets: true,
+          nutritionValues: true,
+          slots: true,
+          defaultTemplate: true,
+        },
       });
 
       if (!cycle) {
@@ -176,7 +189,12 @@ export class CycleService {
 
     const cycleWithRelations = await repo.findOne({
       where: { id },
-      relations: { daySets: true, nutritionValues: true, slots: true },
+      relations: {
+        daySets: true,
+        nutritionValues: true,
+        slots: true,
+        defaultTemplate: true,
+      },
     });
 
     if (!cycleWithRelations) {
@@ -202,6 +220,7 @@ export class CycleService {
     delete (normalizedPayload as Partial<CreateCycleDto>).daySetIds;
     delete (normalizedPayload as Partial<CreateCycleDto>).daySetOrder;
     delete (normalizedPayload as Partial<CreateCycleDto>).slotIds;
+    delete (normalizedPayload as Partial<CreateCycleDto>).defaultTemplateId;
     delete (normalizedPayload as Partial<UpdateCycleDto>)
       .assignmentRescheduleScope;
     delete (normalizedPayload as Partial<UpdateCycleDto>).assignmentGapMode;
@@ -227,7 +246,32 @@ export class CycleService {
       normalizedPayload.slots = [];
     }
 
+    if (this.hasOwn(dto, 'defaultTemplateId')) {
+      normalizedPayload.defaultTemplate =
+        typeof dto.defaultTemplateId === 'number'
+          ? await this.getTemplateByIdOrFail(dto.defaultTemplateId)
+          : null;
+      normalizedPayload.defaultTemplateId =
+        normalizedPayload.defaultTemplate?.id ?? null;
+    } else if (!existingCycle) {
+      normalizedPayload.defaultTemplate = null;
+      normalizedPayload.defaultTemplateId = null;
+    }
+
     return normalizedPayload;
+  }
+
+  private async getTemplateByIdOrFail(templateId: number): Promise<Template> {
+    const template = await this.templateRepo.findOne({
+      where: { id: templateId },
+    });
+    if (!template) {
+      throw new BadRequestException(
+        'defaultTemplateId contains unknown template id',
+      );
+    }
+
+    return template;
   }
 
   private async getSlotsByIdsOrFail(slotIds: number[]): Promise<Slot[]> {

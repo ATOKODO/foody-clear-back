@@ -5,7 +5,7 @@ export class AddCycleDefaultSlots1761418800000 implements MigrationInterface {
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-      CREATE TABLE "cycle_default_slots" (
+      CREATE TABLE IF NOT EXISTS "cycle_default_slots" (
         "cycleId" integer NOT NULL,
         "slotId" integer NOT NULL,
         CONSTRAINT "PK_cycle_default_slots" PRIMARY KEY ("cycleId", "slotId"),
@@ -14,14 +14,14 @@ export class AddCycleDefaultSlots1761418800000 implements MigrationInterface {
       )
     `);
     await queryRunner.query(
-      `CREATE INDEX "IDX_cycle_default_slots_cycle" ON "cycle_default_slots" ("cycleId")`,
+      `CREATE INDEX IF NOT EXISTS "IDX_cycle_default_slots_cycle" ON "cycle_default_slots" ("cycleId")`,
     );
     await queryRunner.query(
-      `CREATE INDEX "IDX_cycle_default_slots_slot" ON "cycle_default_slots" ("slotId")`,
+      `CREATE INDEX IF NOT EXISTS "IDX_cycle_default_slots_slot" ON "cycle_default_slots" ("slotId")`,
     );
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP TABLE "cycle_default_slots"`);
+    await queryRunner.query(`DROP TABLE IF EXISTS "cycle_default_slots"`);
   }
 }

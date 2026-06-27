@@ -5,6 +5,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsPositive,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -57,4 +58,9 @@ export class CreateCycleDto {
   @IsInt({ each: true })
   @Min(1, { each: true })
   slotIds?: number[];
+
+  @IsOptional()
+  @IsInt()
+  @IsPositive()
+  defaultTemplateId?: number | null;
 }

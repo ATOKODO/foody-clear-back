@@ -11,6 +11,7 @@ import {
   CycleAssignmentRescheduleScope,
 } from './dto/update-cycle.dto';
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
+import { Template } from 'src/template/entities/template.entity';
 
 describe('CycleService', () => {
   let service: CycleService;
@@ -27,6 +28,9 @@ describe('CycleService', () => {
   };
   let slotRepo: {
     findBy: jest.Mock;
+  };
+  let templateRepo: {
+    findOne: jest.Mock;
   };
   let dataSource: {
     transaction: jest.Mock;
@@ -58,6 +62,9 @@ describe('CycleService', () => {
     };
     slotRepo = {
       findBy: jest.fn(),
+    };
+    templateRepo = {
+      findOne: jest.fn(),
     };
 
     transactionCycleRepo = {
@@ -109,6 +116,10 @@ describe('CycleService', () => {
         {
           provide: getRepositoryToken(Slot),
           useValue: slotRepo,
+        },
+        {
+          provide: getRepositoryToken(Template),
+          useValue: templateRepo,
         },
       ],
     }).compile();
@@ -180,6 +191,8 @@ describe('CycleService', () => {
       durationType: CycleDurationType.SEMAINE,
       daySets: [orderedDaySets[1], orderedDaySets[0]],
       slots: [],
+      defaultTemplateId: null,
+      defaultTemplate: null,
       nutritionValues: [],
       assignments: [],
     } as Cycle;
@@ -196,6 +209,8 @@ describe('CycleService', () => {
       durationType: CycleDurationType.SEMAINE,
       daySets: [orderedDaySets[1], orderedDaySets[0]],
       slots: [],
+      defaultTemplate: null,
+      defaultTemplateId: null,
     });
     expect(result.durationDays).toBe(7);
     expect(result.durationCount).toBe(1);
@@ -291,6 +306,8 @@ describe('CycleService', () => {
       daySets: orderedDaySets,
       daySetOrder: [2, 4, 0, 0, 0],
       slots: [],
+      defaultTemplate: null,
+      defaultTemplateId: null,
     });
     expect(result.daySetOrder).toEqual([2, 4, 0, 0, 0]);
   });
@@ -347,6 +364,8 @@ describe('CycleService', () => {
       daySetOrder: [0, 0, 0, 0, 0, 0, 0],
       daySets: [],
       slots: [],
+      defaultTemplateId: null,
+      defaultTemplate: null,
       nutritionValues: [],
       assignments: [],
     } as Cycle;

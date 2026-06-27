@@ -59,7 +59,7 @@ import { InputDayAggregate } from 'src/contexts/planning/domain/aggregates/input
 
 type NutritionTotalsOrStatus = Record<string, number | string>;
 type DayTargetSource = 'daySet' | 'cycle' | 'none';
-type TemplateAssociationSource = 'manual' | 'daySet' | 'none';
+type TemplateAssociationSource = 'manual' | 'daySet' | 'cycle' | 'none';
 
 type SlotDescriptor = {
   slotId: number | null;
@@ -431,7 +431,10 @@ export class InputDayService implements InputDayCommandsPort {
           `InputDayItem #${item.id} has no linked inventory; provide inventoryIds to update it`,
         );
       }
-      const inventoriesById = await this.findInventoriesByIds(manager, nextInventoryIds);
+      const inventoriesById = await this.findInventoriesByIds(
+        manager,
+        nextInventoryIds,
+      );
 
       const nextQty = this.hasOwn(dto, 'qty')
         ? this.parsePositiveNumber(dto.qty, 'qty')
@@ -445,12 +448,15 @@ export class InputDayService implements InputDayCommandsPort {
         nextQtyUnit,
       );
       if (currentInventoryId) {
-        await this.inventoryStockPort.restore(this.toTransactionContext(manager), {
-          inventoryId: currentInventoryId,
-          productId: item.product.id,
-          productQuantityNormalized: item.product.quantityNormalized ?? null,
-          qtyNormalized: this.resolveStoredQtyNormalized(item),
-        });
+        await this.inventoryStockPort.restore(
+          this.toTransactionContext(manager),
+          {
+            inventoryId: currentInventoryId,
+            productId: item.product.id,
+            productQuantityNormalized: item.product.quantityNormalized ?? null,
+            qtyNormalized: this.resolveStoredQtyNormalized(item),
+          },
+        );
       }
 
       const nextInventoryId = await this.inventoryStockPort.consumeBest(
@@ -458,7 +464,8 @@ export class InputDayService implements InputDayCommandsPort {
         {
           inventoryIds: nextInventoryIds,
           preferredInventoryId:
-            currentInventoryId !== null && nextInventoryIds.includes(currentInventoryId)
+            currentInventoryId !== null &&
+            nextInventoryIds.includes(currentInventoryId)
               ? currentInventoryId
               : null,
           productId: nextProduct.id,
@@ -468,7 +475,9 @@ export class InputDayService implements InputDayCommandsPort {
       );
       const nextInventory = inventoriesById.get(nextInventoryId) ?? null;
       if (!nextInventory) {
-        throw new NotFoundException(`Inventory with id ${nextInventoryId} not found`);
+        throw new NotFoundException(
+          `Inventory with id ${nextInventoryId} not found`,
+        );
       }
 
       const slotSelection = await this.resolveSlotSelection(
@@ -856,7 +865,9 @@ export class InputDayService implements InputDayCommandsPort {
 
     const uniqueInventoryIds = Array.from(new Set(inventoryIds));
     if (!uniqueInventoryIds.length) {
-      throw new BadRequestException('inventoryIds must contain at least one inventory');
+      throw new BadRequestException(
+        'inventoryIds must contain at least one inventory',
+      );
     }
 
     return uniqueInventoryIds;
@@ -1061,7 +1072,10 @@ export class InputDayService implements InputDayCommandsPort {
     const inventoryIds = this.resolveInventoryIds(dto);
     const qty = this.parsePositiveNumber(dto.qty, 'qty');
     const product = await this.findProductById(manager, productId);
-    const inventoriesById = await this.findInventoriesByIds(manager, inventoryIds);
+    const inventoriesById = await this.findInventoriesByIds(
+      manager,
+      inventoryIds,
+    );
     const qtyUnit = this.hasOwn(dto, 'qtyUnit')
       ? this.parseQtyUnit(dto.qtyUnit, 'qtyUnit')
       : this.getDefaultInputUnit(product.quantityUnit);
