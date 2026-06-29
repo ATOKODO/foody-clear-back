@@ -24,6 +24,7 @@ import { QuantityUnit } from 'src/product/enums/quantity-unit.enum';
 import { computeQtyNormalized as computeProductQtyNormalized } from 'src/product/product-quantity.util';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
 import { TemplateAggregate } from 'src/contexts/planning/domain/aggregates/template.aggregate';
+import { MealPrepService } from 'src/meal-prep/meal-prep.service';
 
 type NutritionTotals = Record<string, number>;
 type NutritionTotalsOrStatus = Record<string, number | string>;
@@ -48,8 +49,14 @@ type TemplateStockByInventory = {
 
 type TemplateItemResponse = {
   id: number;
-  productId: number;
+  itemType: 'product' | 'dish' | 'meal';
+  productId: number | null;
   productName: string;
+  dishId: number | null;
+  dishName: string | null;
+  mealId: number | null;
+  mealName: string | null;
+  displayName: string;
   qty: number;
   qtyUnit: ProductQuantityInputUnit | null;
   qtyNormalized: number;
@@ -63,6 +70,14 @@ type TemplateItemResponse = {
     requestedQtyNormalized: number;
   };
   stockByInventory: TemplateStockByInventory[];
+  resolvedProducts: Array<{
+    productId: number;
+    productName: string;
+    qty: number;
+    qtyUnit: ProductQuantityInputUnit | null;
+    qtyNormalized: number | null;
+    product: Product;
+  }>;
 };
 
 const INCOMPLETE_NUTRITION_VALUE = 'donnee incomplete';
@@ -124,6 +139,8 @@ export class TemplateService {
 
     @InjectRepository(DaySet)
     private readonly daySetRepo: Repository<DaySet>,
+
+    private readonly mealPrepService: MealPrepService,
   ) {}
 
   async create(dto: CreateTemplateDto) {
@@ -141,6 +158,27 @@ export class TemplateService {
           slot: true,
           product: {
             nutritionValues: true,
+          },
+          dish: {
+            items: {
+              product: {
+                nutritionValues: true,
+              },
+            },
+          },
+          meal: {
+            items: {
+              product: {
+                nutritionValues: true,
+              },
+              dish: {
+                items: {
+                  product: {
+                    nutritionValues: true,
+                  },
+                },
+              },
+            },
           },
         },
       },
@@ -198,11 +236,6 @@ export class TemplateService {
     const item = await this.findTemplateItemOrFail(itemId);
     this.assertTemplateItemBelongsToTemplate(item, templateId);
 
-    if (Object.prototype.hasOwnProperty.call(dto, 'productId')) {
-      const productId = this.parsePositiveInt(dto.productId, 'productId');
-      item.product = await this.findProductById(productId);
-    }
-
     if (Object.prototype.hasOwnProperty.call(dto, 'qty')) {
       item.qty = this.parsePositiveNumber(dto.qty, 'qty');
     }
@@ -210,6 +243,57 @@ export class TemplateService {
     if (Object.prototype.hasOwnProperty.call(dto, 'qtyUnit')) {
       item.qtyUnit =
         dto.qtyUnit == null ? null : this.parseQtyUnit(dto.qtyUnit, 'qtyUnit');
+    }
+
+    const nextItemType = Object.prototype.hasOwnProperty.call(dto, 'itemType')
+      ? this.parseItemType(dto.itemType, 'itemType')
+      : item.itemType;
+    item.itemType = nextItemType;
+
+    if (nextItemType === 'product') {
+      const productId = Object.prototype.hasOwnProperty.call(dto, 'productId')
+        ? this.parsePositiveInt(dto.productId, 'productId')
+        : item.productId ?? item.product?.id;
+      if (!productId) {
+        throw new BadRequestException('productId is required for product template items');
+      }
+      item.product = await this.findProductById(productId);
+      item.productId = item.product.id;
+      item.dish = null;
+      item.dishId = null;
+      item.meal = null;
+      item.mealId = null;
+      const qtyUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product);
+      item.qtyUnit = qtyUnit;
+      item.qtyNormalized = this.computeQtyNormalized(item.product, item.qty, qtyUnit);
+    } else if (nextItemType === 'dish') {
+      const dishId = Object.prototype.hasOwnProperty.call(dto, 'dishId')
+        ? this.parsePositiveInt(dto.dishId, 'dishId')
+        : item.dishId ?? item.dish?.id;
+      if (!dishId) {
+        throw new BadRequestException('dishId is required for dish template items');
+      }
+      item.dish = await this.mealPrepService.findDishEntityOrFail(dishId);
+      item.dishId = item.dish.id;
+      item.product = null;
+      item.productId = null;
+      item.meal = null;
+      item.mealId = null;
+      item.qtyNormalized = item.qty;
+    } else {
+      const mealId = Object.prototype.hasOwnProperty.call(dto, 'mealId')
+        ? this.parsePositiveInt(dto.mealId, 'mealId')
+        : item.mealId ?? item.meal?.id;
+      if (!mealId) {
+        throw new BadRequestException('mealId is required for meal template items');
+      }
+      item.meal = await this.mealPrepService.findMealEntityOrFail(mealId);
+      item.mealId = item.meal.id;
+      item.product = null;
+      item.productId = null;
+      item.dish = null;
+      item.dishId = null;
+      item.qtyNormalized = item.qty;
     }
 
     if (Object.prototype.hasOwnProperty.call(dto, 'slotId')) {
@@ -235,13 +319,6 @@ export class TemplateService {
     if (Object.prototype.hasOwnProperty.call(dto, 'preferredTime')) {
       item.preferredTime = this.parsePreferredTime(dto.preferredTime);
     }
-
-    const qtyUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product);
-    item.qtyNormalized = this.computeQtyNormalized(
-      item.product,
-      item.qty,
-      qtyUnit,
-    );
 
     await this.templateItemRepo.save(item);
     return this.findOne(templateId);
@@ -272,32 +349,6 @@ export class TemplateService {
     compareDaySet: DaySet | null,
   ) {
     const reloadedTemplate = await this.findTemplateOrFail(template.id);
-    const inventories = await this.inventoryRepo.find({
-      order: {
-        name: 'ASC',
-        id: 'ASC',
-      },
-    });
-    const productIds = Array.from(
-      new Set((reloadedTemplate.items ?? []).map((item) => item.product.id)),
-    );
-    const inventoryProducts =
-      productIds.length > 0
-        ? await this.inventoryProductRepo.find({
-            where: {
-              productId: In(productIds),
-            },
-            relations: {
-              inventory: true,
-            },
-          })
-        : [];
-
-    const availabilityByProductId = this.buildAvailabilityByProductId(
-      productIds,
-      inventories,
-      inventoryProducts,
-    );
     const comparisonTargets = compareDaySet
       ? this.asNullableNutritionTotals(
           this.extractNutritionTotals(compareDaySet.nutritionValues),
@@ -316,55 +367,47 @@ export class TemplateService {
       });
     });
 
-    const items = (reloadedTemplate.items ?? []).map((item) => {
-      const qtyNormalized = this.resolveStoredQtyNormalized(item);
-      const productAvailability = availabilityByProductId.get(
-        item.product.id,
-      ) ?? {
-        totalAvailableNormalized: 0,
-        stockByInventory: inventories.map((inventory) => ({
-          inventoryId: inventory.id,
-          inventoryName: inventory.name,
-          qtyAvailableNormalized: 0,
-        })),
-      };
-      const summary: TemplateItemResponse = {
-        id: item.id,
-        productId: item.product.id,
-        productName: item.product.name,
-        qty: item.qty,
-        qtyUnit: item.qtyUnit ?? null,
-        qtyNormalized,
-        slotId: item.slot?.id ?? null,
-        slotKey: this.resolveStoredSlotKey(item),
-        preferredTime: item.preferredTime || '06:00:00',
-        nutritionValue: this.computeItemNutritionValue(
-          item.product,
+    const items = await Promise.all(
+      (reloadedTemplate.items ?? []).map(async (item) => {
+        const qtyNormalized = this.resolveStoredQtyNormalized(item);
+        const requirements = await this.mealPrepService.resolveTemplateItemRequirements(item);
+        const [resolvedProducts, stock] = await Promise.all([
+          this.mealPrepService.buildResolvedProductPayload(requirements),
+          this.mealPrepService.buildAggregateAvailability(requirements),
+        ]);
+        const summary: TemplateItemResponse = {
+          id: item.id,
+          itemType: item.itemType ?? 'product',
+          productId: item.product?.id ?? null,
+          productName:
+            item.product?.name ?? item.dish?.name ?? item.meal?.name ?? 'Element sans nom',
+          dishId: item.dish?.id ?? null,
+          dishName: item.dish?.name ?? null,
+          mealId: item.meal?.id ?? null,
+          mealName: item.meal?.name ?? null,
+          displayName: this.resolveTemplateItemDisplayName(item),
+          qty: item.qty,
+          qtyUnit: item.qtyUnit ?? null,
           qtyNormalized,
-        ),
-        stockAvailability: {
-          enoughStock:
-            productAvailability.totalAvailableNormalized >= qtyNormalized,
-          totalAvailableNormalized: this.roundNumber(
-            productAvailability.totalAvailableNormalized,
-          ),
-          requestedQtyNormalized: this.roundNumber(qtyNormalized),
-        },
-        stockByInventory: productAvailability.stockByInventory.map((entry) => ({
-          ...entry,
-          enoughStock: entry.qtyAvailableNormalized >= qtyNormalized,
-        })),
-      };
+          slotId: item.slot?.id ?? null,
+          slotKey: this.resolveStoredSlotKey(item),
+          preferredTime: item.preferredTime || '06:00:00',
+          nutritionValue: this.computeRequirementsNutritionValue(requirements),
+          stockAvailability: stock.stockAvailability,
+          stockByInventory: stock.stockByInventory,
+          resolvedProducts,
+        };
 
-      const matchingSlot = summary.slotKey
-        ? (slotMap.get(summary.slotKey)?.descriptor ?? null)
-        : null;
-      if (matchingSlot) {
-        slotMap.get(matchingSlot.slotKey)?.items.push(summary);
-      }
+        const matchingSlot = summary.slotKey
+          ? (slotMap.get(summary.slotKey)?.descriptor ?? null)
+          : null;
+        if (matchingSlot) {
+          slotMap.get(matchingSlot.slotKey)?.items.push(summary);
+        }
 
-      return summary;
-    });
+        return summary;
+      }),
+    );
 
     const totalsBySlot = Array.from(slotMap.values()).map((entry) => {
       const slotTargets = entry.descriptor.nutritionValue;
@@ -399,7 +442,7 @@ export class TemplateService {
             id: compareDaySet.id,
             title: compareDaySet.title,
             nutritionValue: comparisonTargets,
-            slots: slots,
+            slots,
           }
         : null,
       totalsMacros: {
@@ -411,9 +454,7 @@ export class TemplateService {
           comparisonTargets,
         ),
         incompleteNutritionKeys: dayAggregation.incompleteNutritionKeys,
-        targetSource: (compareDaySet
-          ? 'daySet'
-          : 'none') as TemplateTargetSource,
+        targetSource: compareDaySet ? 'daySet' : 'none',
       },
     };
   }
@@ -515,29 +556,75 @@ export class TemplateService {
     template: Template,
     dto: CreateTemplateItemDto,
   ): Promise<TemplateItem> {
-    const productId = this.parsePositiveInt(dto.productId, 'productId');
     const qty = this.parsePositiveNumber(dto.qty, 'qty');
-    const product = await this.findProductById(productId);
     const slot =
       dto.slotId == null
         ? null
         : await this.findSlotById(this.parsePositiveInt(dto.slotId, 'slotId'));
+    const itemType = this.parseItemType(dto.itemType, 'itemType');
+    const base = {
+      template,
+      itemType,
+      qty,
+      slot,
+      slotKey: Object.prototype.hasOwnProperty.call(dto, 'slotKey')
+        ? this.parseNullableString(dto.slotKey, 'slotKey')
+        : (slot?.key ?? null),
+      preferredTime: this.parsePreferredTime(dto.preferredTime),
+    };
+
+    if (itemType === 'dish') {
+      const dish = await this.mealPrepService.findDishEntityOrFail(
+        this.parsePositiveInt(dto.dishId, 'dishId'),
+      );
+      return this.templateItemRepo.create({
+        ...base,
+        product: null,
+        productId: null,
+        dish,
+        dishId: dish.id,
+        meal: null,
+        mealId: null,
+        qtyUnit: dto.qtyUnit == null ? null : this.parseQtyUnit(dto.qtyUnit, 'qtyUnit'),
+        qtyNormalized: qty,
+      });
+    }
+
+    if (itemType === 'meal') {
+      const meal = await this.mealPrepService.findMealEntityOrFail(
+        this.parsePositiveInt(dto.mealId, 'mealId'),
+      );
+      return this.templateItemRepo.create({
+        ...base,
+        product: null,
+        productId: null,
+        dish: null,
+        dishId: null,
+        meal,
+        mealId: meal.id,
+        qtyUnit: dto.qtyUnit == null ? null : this.parseQtyUnit(dto.qtyUnit, 'qtyUnit'),
+        qtyNormalized: qty,
+      });
+    }
+
+    const product = await this.findProductById(
+      this.parsePositiveInt(dto.productId, 'productId'),
+    );
     const qtyUnit =
       dto.qtyUnit == null
         ? this.getDefaultInputUnit(product)
         : this.parseQtyUnit(dto.qtyUnit, 'qtyUnit');
 
     return this.templateItemRepo.create({
-      template,
+      ...base,
       product,
-      qty,
+      productId: product.id,
+      dish: null,
+      dishId: null,
+      meal: null,
+      mealId: null,
       qtyUnit,
       qtyNormalized: this.computeQtyNormalized(product, qty, qtyUnit),
-      slot,
-      slotKey: Object.prototype.hasOwnProperty.call(dto, 'slotKey')
-        ? this.parseNullableString(dto.slotKey, 'slotKey')
-        : (slot?.key ?? null),
-      preferredTime: this.parsePreferredTime(dto.preferredTime),
     });
   }
 
@@ -569,6 +656,27 @@ export class TemplateService {
         slot: true,
         product: {
           nutritionValues: true,
+        },
+        dish: {
+          items: {
+            product: {
+              nutritionValues: true,
+            },
+          },
+        },
+        meal: {
+          items: {
+            product: {
+              nutritionValues: true,
+            },
+            dish: {
+              items: {
+                product: {
+                  nutritionValues: true,
+                },
+              },
+            },
+          },
         },
       },
     });
@@ -735,8 +843,45 @@ export class TemplateService {
       return item.qtyNormalized;
     }
 
-    const fallbackUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product);
-    return this.computeQtyNormalized(item.product, item.qty, fallbackUnit);
+    if (item.product) {
+      const fallbackUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product);
+      return this.computeQtyNormalized(item.product, item.qty, fallbackUnit);
+    }
+
+    return item.qty;
+  }
+
+  private parseItemType(
+    value: unknown,
+    field: string,
+  ): 'product' | 'dish' | 'meal' {
+    if (value == null) {
+      return 'product';
+    }
+
+    if (value !== 'product' && value !== 'dish' && value !== 'meal') {
+      throw new BadRequestException(`${field} must be one of product, dish, meal`);
+    }
+
+    return value;
+  }
+
+  private resolveTemplateItemDisplayName(item: TemplateItem): string {
+    return item.product?.name ?? item.dish?.name ?? item.meal?.name ?? 'Element sans nom';
+  }
+
+  private computeRequirementsNutritionValue(
+    requirements: Map<number, { product: Product; qtyNormalized: number }>,
+  ): NutritionTotals {
+    const totals: NutritionTotals = {};
+    requirements.forEach(({ product, qtyNormalized }) => {
+      const nutritionValue = this.computeItemNutritionValue(product, qtyNormalized);
+      Object.entries(nutritionValue).forEach(([key, value]) => {
+        totals[key] = (totals[key] ?? 0) + value;
+      });
+    });
+
+    return this.roundNutritionTotals(totals);
   }
 
   private parsePreferredTime(value: unknown): string {

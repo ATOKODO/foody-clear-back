@@ -1,5 +1,6 @@
 import {
   IsEnum,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -10,9 +11,24 @@ import {
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 
 export class CreateTemplateItemDto {
+  @IsOptional()
+  @IsIn(['product', 'dish', 'meal'])
+  itemType?: 'product' | 'dish' | 'meal';
+
+  @IsOptional()
   @IsInt()
   @Min(1)
-  productId: number;
+  productId?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  dishId?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  mealId?: number | null;
 
   @IsNumber()
   @Min(0.000001)

@@ -22,5 +22,6 @@ import { ShoppingListTemplateItem } from './entities/shopping-list-template-item
   ],
   controllers: [ShoppingListController],
   providers: [ShoppingListService],
+  exports: [ShoppingListService],
 })
 export class ShoppingListModule {}

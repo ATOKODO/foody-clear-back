@@ -8,6 +8,7 @@ import { InventoryModule } from './contexts/inventory/inventory.module';
 import { PlanningModule } from './contexts/planning/planning.module';
 import { ReportingModule } from './contexts/reporting/reporting.module';
 import { ShoppingListModule } from './shopping-list/shopping-list.module';
+import { MealPrepModule } from './meal-prep/meal-prep.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { ShoppingListModule } from './shopping-list/shopping-list.module';
     PlanningModule,
     ReportingModule,
     ShoppingListModule,
+    MealPrepModule,
   ],
   controllers: [AppController],
   providers: [AppService],

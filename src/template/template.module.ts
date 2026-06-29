@@ -9,9 +9,13 @@ import { Slot } from 'src/slot/entities/slot.entity';
 import { Inventory } from 'src/inventory/entities/inventory.entity';
 import { InventoryProduct } from 'src/inventory/entities/inventory-product.entity';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
+import { MealPrepModule } from 'src/meal-prep/meal-prep.module';
+import { PreparedDish } from 'src/meal-prep/entities/prepared-dish.entity';
+import { PreparedMeal } from 'src/meal-prep/entities/prepared-meal.entity';
 
 @Module({
   imports: [
+    MealPrepModule,
     TypeOrmModule.forFeature([
       Template,
       TemplateItem,
@@ -20,6 +24,8 @@ import { DaySet } from 'src/day-set/entities/day-set.entity';
       Inventory,
       InventoryProduct,
       DaySet,
+      PreparedDish,
+      PreparedMeal,
     ]),
   ],
   controllers: [TemplateController],
