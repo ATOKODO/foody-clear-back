@@ -22,5 +22,6 @@ import { ProductModule } from 'src/product/product.module';
   ],
   controllers: [InventoryController],
   providers: [InventoryService],
+  exports: [InventoryService],
 })
 export class InventoryModule {}

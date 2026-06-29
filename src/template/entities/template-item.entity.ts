@@ -48,6 +48,7 @@ export class TemplateItem {
   @Column({
     type: 'enum',
     enum: ProductQuantityInputUnit,
+    enumName: 'template_item_qtyunit_enum',
     nullable: true,
   })
   qtyUnit: ProductQuantityInputUnit | null;
