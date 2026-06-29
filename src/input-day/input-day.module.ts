@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { InputDayService } from './input-day.service';
 import { InputDayController } from './input-day.controller';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { InputDayExternalEntry } from './entities/input-day-external-entry.entity';
 import { InputDayItem } from './entities/input-day-item.entity';
 import { InputDay } from './entities/input-day.entity';
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
@@ -30,6 +31,7 @@ import { inputDayUseCaseProviders } from 'src/contexts/planning/application/use-
     TypeOrmModule.forFeature([
       InputDay,
       InputDayItem,
+      InputDayExternalEntry,
       CycleAssignment,
       Product,
       Cycle,

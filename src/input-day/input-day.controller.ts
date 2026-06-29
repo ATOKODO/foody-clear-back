@@ -9,20 +9,25 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
+import { CreateExternalMealEntryDto } from './dto/create-external-meal-entry.dto';
 import { CreateInputDayItemDto } from './dto/create-input-day-item.dto';
 import { CreateInputDayItemsDto } from './dto/create-input-day-items.dto';
+import { UpdateExternalMealEntryDto } from './dto/update-external-meal-entry.dto';
 import { UpdateInputDayItemDto } from './dto/update-input-day-item.dto';
 import { SetInputDayTemplateDto } from './dto/set-input-day-template.dto';
 import { ConvertTemplateItemDto } from './dto/convert-template-item.dto';
 import {
   ConvertTemplateItemUseCase,
+  CreateExternalMealEntryUseCase,
   CreateInputDayItemUseCase,
   CreateInputDayItemsUseCase,
   GetInputDayUseCase,
   GetInputMonthUseCase,
   GetInputWeekUseCase,
+  RemoveExternalMealEntryUseCase,
   RemoveInputDayItemUseCase,
   SetManualTemplateUseCase,
+  UpdateExternalMealEntryUseCase,
   UpdateInputDayItemUseCase,
 } from 'src/contexts/planning/application/use-cases/input-day.use-cases';
 
@@ -38,6 +43,9 @@ export class InputDayController {
     private readonly removeInputDayItemUseCase: RemoveInputDayItemUseCase,
     private readonly setManualTemplateUseCase: SetManualTemplateUseCase,
     private readonly convertTemplateItemUseCase: ConvertTemplateItemUseCase,
+    private readonly createExternalMealEntryUseCase: CreateExternalMealEntryUseCase,
+    private readonly updateExternalMealEntryUseCase: UpdateExternalMealEntryUseCase,
+    private readonly removeExternalMealEntryUseCase: RemoveExternalMealEntryUseCase,
   ) {}
 
   @Get('week/:startDateLocal')
@@ -56,6 +64,31 @@ export class InputDayController {
   @Get(':dateLocal')
   getInputDay(@Param('dateLocal') dateLocal: string, @Query('timezone') timezone?: string) {
     return this.getInputDayUseCase.execute(dateLocal, timezone ?? 'UTC');
+  }
+
+  @Post(':dateLocal/external-entries')
+  createExternalEntry(
+    @Param('dateLocal') dateLocal: string,
+    @Body() dto: CreateExternalMealEntryDto,
+  ) {
+    return this.createExternalMealEntryUseCase.execute(dateLocal, dto);
+  }
+
+  @Patch(':dateLocal/external-entries/:entryId')
+  updateExternalEntry(
+    @Param('dateLocal') dateLocal: string,
+    @Param('entryId') entryId: string,
+    @Body() dto: UpdateExternalMealEntryDto,
+  ) {
+    return this.updateExternalMealEntryUseCase.execute(dateLocal, +entryId, dto);
+  }
+
+  @Delete(':dateLocal/external-entries/:entryId')
+  removeExternalEntry(
+    @Param('dateLocal') dateLocal: string,
+    @Param('entryId') entryId: string,
+  ) {
+    return this.removeExternalMealEntryUseCase.execute(dateLocal, +entryId);
   }
 
   @Post(':dateLocal/items')

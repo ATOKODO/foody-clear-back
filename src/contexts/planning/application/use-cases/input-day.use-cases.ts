@@ -87,6 +87,37 @@ export class RemoveInputDayItemUseCase {
   }
 }
 
+export class CreateExternalMealEntryUseCase {
+  constructor(private readonly commands: InputDayCommandsPort) {}
+
+  execute(
+    dateLocal: string,
+    dto: Parameters<InputDayCommandsPort['createExternalEntry']>[1],
+  ) {
+    return this.commands.createExternalEntry(dateLocal, dto);
+  }
+}
+
+export class UpdateExternalMealEntryUseCase {
+  constructor(private readonly commands: InputDayCommandsPort) {}
+
+  execute(
+    dateLocal: string,
+    entryId: number,
+    dto: Parameters<InputDayCommandsPort['updateExternalEntry']>[2],
+  ) {
+    return this.commands.updateExternalEntry(dateLocal, entryId, dto);
+  }
+}
+
+export class RemoveExternalMealEntryUseCase {
+  constructor(private readonly commands: InputDayCommandsPort) {}
+
+  execute(dateLocal: string, entryId: number): Promise<void> {
+    return this.commands.removeExternalEntry(dateLocal, entryId);
+  }
+}
+
 export const inputDayUseCaseProviders = [
   {
     provide: GetInputDayUseCase,
@@ -140,6 +171,24 @@ export const inputDayUseCaseProviders = [
     provide: RemoveInputDayItemUseCase,
     useFactory: (commands: InputDayCommandsPort) =>
       new RemoveInputDayItemUseCase(commands),
+    inject: [INPUT_DAY_COMMANDS_PORT],
+  },
+  {
+    provide: CreateExternalMealEntryUseCase,
+    useFactory: (commands: InputDayCommandsPort) =>
+      new CreateExternalMealEntryUseCase(commands),
+    inject: [INPUT_DAY_COMMANDS_PORT],
+  },
+  {
+    provide: UpdateExternalMealEntryUseCase,
+    useFactory: (commands: InputDayCommandsPort) =>
+      new UpdateExternalMealEntryUseCase(commands),
+    inject: [INPUT_DAY_COMMANDS_PORT],
+  },
+  {
+    provide: RemoveExternalMealEntryUseCase,
+    useFactory: (commands: InputDayCommandsPort) =>
+      new RemoveExternalMealEntryUseCase(commands),
     inject: [INPUT_DAY_COMMANDS_PORT],
   },
 ];

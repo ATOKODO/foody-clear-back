@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { InputDayExternalEntry } from 'src/input-day/entities/input-day-external-entry.entity';
 import { InventoryPurchaseEvent } from 'src/inventory/entities/inventory-purchase-event.entity';
 import { InputDayModule } from 'src/input-day/input-day.module';
 import { Product } from 'src/product/entities/product.entity';
@@ -14,6 +15,7 @@ import { StatisticsService } from './statistics.service';
     ProductModule,
     TypeOrmModule.forFeature([
       InventoryPurchaseEvent,
+      InputDayExternalEntry,
       Product,
       ProductPriceVersion,
     ]),

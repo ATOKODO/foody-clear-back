@@ -6,6 +6,7 @@ import {
   OneToMany,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { InputDayExternalEntry } from './input-day-external-entry.entity';
 import { InputDayItem } from './input-day-item.entity';
 import { Template } from 'src/template/entities/template.entity';
 
@@ -19,6 +20,9 @@ export class InputDay {
 
   @OneToMany(() => InputDayItem, (item) => item.inputDay)
   items: InputDayItem[];
+
+  @OneToMany(() => InputDayExternalEntry, (entry) => entry.inputDay)
+  externalEntries: InputDayExternalEntry[];
 
   @Column({ nullable: true })
   manualTemplateId: number | null;

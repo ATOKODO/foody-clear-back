@@ -2,13 +2,16 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { InputDayController } from './input-day.controller';
 import {
   ConvertTemplateItemUseCase,
+  CreateExternalMealEntryUseCase,
   CreateInputDayItemUseCase,
   CreateInputDayItemsUseCase,
   GetInputDayUseCase,
   GetInputMonthUseCase,
   GetInputWeekUseCase,
+  RemoveExternalMealEntryUseCase,
   RemoveInputDayItemUseCase,
   SetManualTemplateUseCase,
+  UpdateExternalMealEntryUseCase,
   UpdateInputDayItemUseCase,
 } from 'src/contexts/planning/application/use-cases/input-day.use-cases';
 
@@ -69,6 +72,24 @@ describe('InputDayController', () => {
         },
         {
           provide: ConvertTemplateItemUseCase,
+          useValue: {
+            execute: jest.fn(),
+          },
+        },
+        {
+          provide: CreateExternalMealEntryUseCase,
+          useValue: {
+            execute: jest.fn(),
+          },
+        },
+        {
+          provide: UpdateExternalMealEntryUseCase,
+          useValue: {
+            execute: jest.fn(),
+          },
+        },
+        {
+          provide: RemoveExternalMealEntryUseCase,
           useValue: {
             execute: jest.fn(),
           },

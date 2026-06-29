@@ -6,14 +6,17 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
+import { InputDayExternalEntry } from './entities/input-day-external-entry.entity';
 import { InputDayItem } from './entities/input-day-item.entity';
 import { InputDay } from './entities/input-day.entity';
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
 import { Product } from 'src/product/entities/product.entity';
 import { Slot } from 'src/slot/entities/slot.entity';
 import { DateTime } from 'luxon';
+import { CreateExternalMealEntryDto } from './dto/create-external-meal-entry.dto';
 import { CreateInputDayItemDto } from './dto/create-input-day-item.dto';
 import { CreateInputDayItemsDto } from './dto/create-input-day-items.dto';
+import { UpdateExternalMealEntryDto } from './dto/update-external-meal-entry.dto';
 import { UpdateInputDayItemDto } from './dto/update-input-day-item.dto';
 import { QuantityUnit } from 'src/product/enums/quantity-unit.enum';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
@@ -23,6 +26,7 @@ import { Template } from 'src/template/entities/template.entity';
 import { TemplateItem } from 'src/template/entities/template-item.entity';
 import { SetInputDayTemplateDto } from './dto/set-input-day-template.dto';
 import { ConvertTemplateItemDto } from './dto/convert-template-item.dto';
+import { ExternalMealEntryPaymentStatus } from './enums/external-meal-entry-payment-status.enum';
 import { CLOCK, Clock } from 'src/shared/kernel/clock';
 import {
   TransactionContext,
@@ -165,6 +169,9 @@ export class InputDayService implements InputDayCommandsPort {
 
     @InjectRepository(InputDayItem)
     private readonly inputDayItemRepo: Repository<InputDayItem>,
+
+    @InjectRepository(InputDayExternalEntry)
+    private readonly externalEntryRepo: Repository<InputDayExternalEntry>,
 
     @InjectRepository(CycleAssignment)
     private readonly assignmentRepo: Repository<CycleAssignment>,
@@ -528,6 +535,206 @@ export class InputDayService implements InputDayCommandsPort {
 
       await manager.getRepository(InputDayItem).remove(item);
     });
+  }
+
+  async createExternalEntry(
+    dateLocal: string,
+    dto: CreateExternalMealEntryDto,
+  ): Promise<InputDayExternalEntry> {
+    const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
+    const context = await this.getDayContext(normalizedDateLocal);
+
+    return this.unitOfWork.execute(async (transactionContext) => {
+      const manager = this.getManager(transactionContext);
+      const inputDay = await this.getOrCreateInputDay(
+        normalizedDateLocal,
+        manager,
+      );
+      const entry = await this.buildExternalEntryForContext(
+        manager,
+        inputDay,
+        context,
+        dto,
+      );
+      const saved = await manager.getRepository(InputDayExternalEntry).save(entry);
+      return this.findExternalEntryOrFail(saved.id, manager);
+    });
+  }
+
+  async updateExternalEntry(
+    dateLocal: string,
+    entryId: number,
+    dto: UpdateExternalMealEntryDto,
+  ): Promise<InputDayExternalEntry> {
+    const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
+
+    return this.unitOfWork.execute(async (transactionContext) => {
+      const manager = this.getManager(transactionContext);
+      const entry = await this.findExternalEntryOrFail(entryId, manager, true);
+      this.assertExternalEntryDate(entry, normalizedDateLocal);
+
+      const nextDateLocal = this.hasOwn(dto, 'dateLocal') && dto.dateLocal
+        ? this.validateDateLocal(
+            this.parseRequiredString(dto.dateLocal, 'dateLocal'),
+            'dateLocal',
+          )
+        : normalizedDateLocal;
+      const nextContext = await this.getDayContext(nextDateLocal);
+      const nextInputDay =
+        nextDateLocal === normalizedDateLocal
+          ? entry.inputDay
+          : await this.getOrCreateInputDay(nextDateLocal, manager);
+      const updated = await this.buildExternalEntryForContext(
+        manager,
+        nextInputDay,
+        nextContext,
+        dto,
+        entry,
+      );
+      const saved = await manager
+        .getRepository(InputDayExternalEntry)
+        .save(updated);
+      return this.findExternalEntryOrFail(saved.id, manager);
+    });
+  }
+
+  async removeExternalEntry(dateLocal: string, entryId: number): Promise<void> {
+    const normalizedDateLocal = this.validateDateLocal(dateLocal, 'dateLocal');
+
+    await this.unitOfWork.execute(async (transactionContext) => {
+      const manager = this.getManager(transactionContext);
+      const entry = await this.findExternalEntryOrFail(entryId, manager, true);
+      this.assertExternalEntryDate(entry, normalizedDateLocal);
+      await manager.getRepository(InputDayExternalEntry).remove(entry);
+    });
+  }
+
+  private async buildExternalEntryForContext(
+    manager: EntityManager,
+    inputDay: InputDay,
+    context: DayContext,
+    dto: CreateExternalMealEntryDto | UpdateExternalMealEntryDto,
+    current?: InputDayExternalEntry,
+  ): Promise<InputDayExternalEntry> {
+    const paymentStatus = this.parseExternalPaymentStatus(
+      dto.paymentStatus,
+      'paymentStatus',
+    );
+    const priceAmount =
+      paymentStatus === ExternalMealEntryPaymentStatus.PAID
+        ? this.parsePositiveNumber(dto.priceAmount, 'priceAmount')
+        : null;
+    const nutritionValue = dto.nutritionValue;
+    if (!nutritionValue || typeof nutritionValue !== 'object') {
+      throw new BadRequestException('nutritionValue is required');
+    }
+
+    const slotSelection = await this.resolveSlotSelection(
+      manager,
+      context,
+      this.parseSlotInput(dto),
+      current ?? undefined,
+    );
+
+    const entry = current ?? manager.getRepository(InputDayExternalEntry).create();
+    entry.inputDay = inputDay;
+    entry.name = this.parseRequiredString(dto.name, 'name');
+    entry.restaurantName = this.parseNullableString(
+      dto.restaurantName,
+      'restaurantName',
+    );
+    entry.note = this.parseNullableString(dto.note, 'note');
+    entry.paymentStatus = paymentStatus;
+    entry.priceAmount = priceAmount;
+    entry.energyKcal = this.parseNonNegativeNumber(
+      nutritionValue.energyKcal,
+      'nutritionValue.energyKcal',
+    );
+    entry.proteins = this.parseNonNegativeNumber(
+      nutritionValue.proteins,
+      'nutritionValue.proteins',
+    );
+    entry.carbs = this.parseNonNegativeNumber(
+      nutritionValue.carbs,
+      'nutritionValue.carbs',
+    );
+    entry.lipids = this.parseNonNegativeNumber(
+      nutritionValue.lipids,
+      'nutritionValue.lipids',
+    );
+    entry.slot = slotSelection.slot;
+    entry.slotId = slotSelection.slot?.id ?? null;
+    entry.slotKey = slotSelection.slotKey;
+    entry.occurredAt =
+      this.parseNullableDateTime(dto.occurredAt, 'occurredAt') ?? this.clock.now();
+
+    return entry;
+  }
+
+  private parseExternalPaymentStatus(
+    value: unknown,
+    field: string,
+  ): ExternalMealEntryPaymentStatus {
+    if (
+      typeof value !== 'string' ||
+      !Object.values(ExternalMealEntryPaymentStatus).includes(
+        value as ExternalMealEntryPaymentStatus,
+      )
+    ) {
+      throw new BadRequestException(
+        `${field} must be one of ${Object.values(ExternalMealEntryPaymentStatus).join(', ')}`,
+      );
+    }
+
+    return value as ExternalMealEntryPaymentStatus;
+  }
+
+  private parseNonNegativeNumber(value: unknown, field: string): number {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      throw new BadRequestException(`${field} must be a number >= 0`);
+    }
+
+    return parsed;
+  }
+
+  private async findExternalEntryOrFail(
+    entryId: number,
+    manager?: EntityManager,
+    withLock = false,
+  ): Promise<InputDayExternalEntry> {
+    const repo = manager
+      ? manager.getRepository(InputDayExternalEntry)
+      : this.externalEntryRepo;
+    const query = repo
+      .createQueryBuilder('entry')
+      .leftJoinAndSelect('entry.inputDay', 'inputDay')
+      .leftJoinAndSelect('entry.slot', 'slot')
+      .where('entry.id = :entryId', { entryId });
+
+    if (withLock) {
+      query.setLock('pessimistic_write', undefined, ['entry']);
+    }
+
+    const entry = await query.getOne();
+    if (!entry) {
+      throw new NotFoundException(
+        `InputDayExternalEntry with id ${entryId} not found`,
+      );
+    }
+
+    return entry;
+  }
+
+  private assertExternalEntryDate(
+    entry: InputDayExternalEntry,
+    dateLocal: string,
+  ): void {
+    if (entry.inputDay?.dateLocal !== dateLocal) {
+      throw new NotFoundException(
+        `InputDayExternalEntry #${entry.id} not found for date ${dateLocal}`,
+      );
+    }
   }
 
   private async buildInputDayResponse(dateLocal: string, timezone: string) {

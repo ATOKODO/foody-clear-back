@@ -7,8 +7,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DateTime } from 'luxon';
 import { Between, DataSource, Repository } from 'typeorm';
 import { InputDayService } from 'src/input-day/input-day.service';
+import { InputDayExternalEntry } from 'src/input-day/entities/input-day-external-entry.entity';
 import { InventoryPurchaseEvent } from 'src/inventory/entities/inventory-purchase-event.entity';
 import { InventoryPurchasePricingStatus } from 'src/inventory/enums/inventory-purchase-pricing-status.enum';
+import { PurchaseExclusionReason } from 'src/inventory/enums/purchase-exclusion-reason.enum';
+import { ExternalMealEntryPaymentStatus } from 'src/input-day/enums/external-meal-entry-payment-status.enum';
 import { Product } from 'src/product/entities/product.entity';
 import { ProductPriceVersion } from 'src/product/entities/product-price-version.entity';
 import { ProductPricingService } from 'src/product/product-pricing.service';
@@ -29,6 +32,13 @@ type InputDaySnapshot = {
   assignment: unknown;
   daySet: unknown;
   items: unknown[];
+  externalEntries?: Array<{
+    id: number;
+    name: string;
+    paymentStatus: string;
+    priceAmount: number | null;
+    occurredAt: string;
+  }>;
   totalsMacros?: {
     targetSource?: string;
     dayTotal?: Record<string, unknown>;
@@ -45,6 +55,9 @@ export class StatisticsService {
 
     @InjectRepository(InventoryPurchaseEvent)
     private readonly purchaseEventRepo: Repository<InventoryPurchaseEvent>,
+
+    @InjectRepository(InputDayExternalEntry)
+    private readonly externalEntryRepo: Repository<InputDayExternalEntry>,
 
     @InjectRepository(Product)
     private readonly productRepo: Repository<Product>,
@@ -72,18 +85,32 @@ export class StatisticsService {
       'day',
     );
     const toDateTime = DateTime.fromISO(normalizedTo, { zone }).endOf('day');
-    const purchaseEvents = await this.purchaseEventRepo.find({
-      where: {
-        occurredAt: Between(
-          fromDateTime.toUTC().toJSDate(),
-          toDateTime.toUTC().toJSDate(),
-        ),
-      },
-      order: {
-        occurredAt: 'ASC',
-        id: 'ASC',
-      },
-    });
+    const [purchaseEvents, externalEntries] = await Promise.all([
+      this.purchaseEventRepo.find({
+        where: {
+          occurredAt: Between(
+            fromDateTime.toUTC().toJSDate(),
+            toDateTime.toUTC().toJSDate(),
+          ),
+        },
+        order: {
+          occurredAt: 'ASC',
+          id: 'ASC',
+        },
+      }),
+      this.externalEntryRepo.find({
+        where: {
+          occurredAt: Between(
+            fromDateTime.toUTC().toJSDate(),
+            toDateTime.toUTC().toJSDate(),
+          ),
+        },
+        order: {
+          occurredAt: 'ASC',
+          id: 'ASC',
+        },
+      }),
+    ]);
 
     const expenseByDate = new Map<
       string,
@@ -141,6 +168,53 @@ export class StatisticsService {
       expenseByDate.set(dateLocal, current);
     });
 
+
+    externalEntries.forEach((entry) => {
+      const dateLocal = DateTime.fromJSDate(entry.occurredAt, { zone: 'utc' })
+        .setZone(zone)
+        .toFormat('yyyy-LL-dd');
+      const current = expenseByDate.get(dateLocal) ?? {
+        totalAmount: 0,
+        purchaseCount: 0,
+        incompletePurchaseCount: 0,
+        events: [],
+      };
+      const isPaid = entry.paymentStatus === ExternalMealEntryPaymentStatus.PAID;
+      const expenseAmount = isPaid ? entry.priceAmount : 0;
+      current.purchaseCount += 1;
+      if (expenseAmount != null && isPaid) {
+        current.totalAmount =
+          Math.round((current.totalAmount + expenseAmount) * 100) / 100;
+      }
+      current.events.push({
+        id: 100000000 + entry.id,
+        inventoryId: null,
+        inventoryName: null,
+        productId: null,
+        productName: entry.name,
+        qty: 1,
+        qtyUnit: 'repas',
+        qtyNormalized: 1,
+        qtyInProductUnits: 1,
+        priceSnapshot: isPaid ? entry.priceAmount : null,
+        priceUnitSnapshot: null,
+        expenseAmount,
+        pricingStatus: isPaid
+          ? InventoryPurchasePricingStatus.COMPLETE
+          : entry.paymentStatus === ExternalMealEntryPaymentStatus.FREE
+            ? InventoryPurchasePricingStatus.FREE
+            : InventoryPurchasePricingStatus.EXCLUDED,
+        excludedFromStats:
+          entry.paymentStatus === ExternalMealEntryPaymentStatus.REFUNDED,
+        exclusionReason:
+          entry.paymentStatus === ExternalMealEntryPaymentStatus.REFUNDED
+            ? PurchaseExclusionReason.REFUNDED
+            : null,
+        occurredAt: entry.occurredAt.toISOString(),
+      });
+      expenseByDate.set(dateLocal, current);
+    });
+
     const dateLocals: string[] = [];
     let cursor = DateTime.fromISO(normalizedFrom);
     const end = DateTime.fromISO(normalizedTo);
@@ -189,7 +263,8 @@ export class StatisticsService {
           deltaToTargets: inputDay.totalsMacros?.deltaToTargets ?? null,
           incompleteNutritionKeys:
             inputDay.totalsMacros?.incompleteNutritionKeys ?? [],
-          itemCount: inputDay.items.length,
+          itemCount: inputDay.items.length + (inputDay.externalEntries?.length ?? 0),
+          externalEntryCount: inputDay.externalEntries?.length ?? 0,
         },
       });
     });

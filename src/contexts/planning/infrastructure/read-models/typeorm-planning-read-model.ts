@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, Repository } from 'typeorm';
 import { DateTime } from 'luxon';
+import { InputDayExternalEntry } from 'src/input-day/entities/input-day-external-entry.entity';
 import { InputDay } from 'src/input-day/entities/input-day.entity';
 import { InputDayItem } from 'src/input-day/entities/input-day-item.entity';
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
@@ -55,6 +56,26 @@ type InputDayItemSummary = {
   nutritionValue: NutritionTotals;
 };
 
+type InputDayExternalEntrySummary = {
+  id: number;
+  dateLocal: string;
+  name: string;
+  paymentStatus: string;
+  priceAmount: number | null;
+  insertedAt: string;
+  occurredAt: string;
+  slotId: number | null;
+  slotKey: string | null;
+  restaurantName: string | null;
+  note: string | null;
+  nutritionValue: NutritionTotals;
+};
+
+type NutritionEntrySummary = {
+  nutritionValue: NutritionTotals;
+  slotKey: string | null;
+};
+
 type InputDayTemplateItemSummary = {
   id: number;
   productId: number;
@@ -104,6 +125,9 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
 
     @InjectRepository(InputDayItem)
     private readonly inputDayItemRepo: Repository<InputDayItem>,
+
+    @InjectRepository(InputDayExternalEntry)
+    private readonly externalEntryRepo: Repository<InputDayExternalEntry>,
 
     @InjectRepository(CycleAssignment)
     private readonly assignmentRepo: Repository<CycleAssignment>,
@@ -155,7 +179,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       monthStart.plus({ days: offset }).toFormat('yyyy-LL-dd'),
     );
 
-    const [inputDays, assignments, monthItems] = await Promise.all([
+    const [inputDays, assignments, monthItems, monthExternalEntries] = await Promise.all([
       this.inputDayRepo.find({
         where: {
           dateLocal: Between(startDateLocal, endDateLocal),
@@ -173,12 +197,14 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       }),
       this.findAssignmentsInRange(startDateLocal, endDateLocal),
       this.findItemsInRange(startDateLocal, endDateLocal),
+      this.findExternalEntriesInRange(startDateLocal, endDateLocal),
     ]);
 
     const inputDayByDate = new Map(
       inputDays.map((inputDay) => [inputDay.dateLocal, inputDay] as const),
     );
     const itemsByDate = this.groupItemsByDate(monthItems);
+    const externalEntriesByDate = this.groupExternalEntriesByDate(monthExternalEntries);
 
     const days = await Promise.all(
       dateLocals.map((dayLocal) => {
@@ -194,6 +220,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
           timezone,
           context,
           itemsByDate.get(dayLocal) ?? [],
+          externalEntriesByDate.get(dayLocal) ?? [],
           { includeTemplateStock: false },
         );
       }),
@@ -317,19 +344,34 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
   private async buildInputDayResponse(dateLocal: string, timezone: string) {
     const context = await this.getDayContext(dateLocal);
 
-    const allItems = await this.inputDayItemRepo
-      .createQueryBuilder('item')
-      .leftJoinAndSelect('item.inputDay', 'inputDay')
-      .leftJoinAndSelect('item.slot', 'slot')
-      .leftJoinAndSelect('item.product', 'product')
-      .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
-      .leftJoinAndSelect('item.inventory', 'inventory')
-      .leftJoinAndSelect('item.templateItem', 'templateItem')
-      .where('inputDay.dateLocal = :dateLocal', { dateLocal })
-      .orderBy('item.id', 'ASC')
-      .getMany();
+    const [allItems, externalEntries] = await Promise.all([
+      this.inputDayItemRepo
+        .createQueryBuilder('item')
+        .leftJoinAndSelect('item.inputDay', 'inputDay')
+        .leftJoinAndSelect('item.slot', 'slot')
+        .leftJoinAndSelect('item.product', 'product')
+        .leftJoinAndSelect('product.nutritionValues', 'nutritionValues')
+        .leftJoinAndSelect('item.inventory', 'inventory')
+        .leftJoinAndSelect('item.templateItem', 'templateItem')
+        .where('inputDay.dateLocal = :dateLocal', { dateLocal })
+        .orderBy('item.id', 'ASC')
+        .getMany(),
+      this.externalEntryRepo
+        .createQueryBuilder('entry')
+        .leftJoinAndSelect('entry.inputDay', 'inputDay')
+        .leftJoinAndSelect('entry.slot', 'slot')
+        .where('inputDay.dateLocal = :dateLocal', { dateLocal })
+        .orderBy('entry.id', 'ASC')
+        .getMany(),
+    ]);
 
-    return this.composeInputDayResponse(dateLocal, timezone, context, allItems);
+    return this.composeInputDayResponse(
+      dateLocal,
+      timezone,
+      context,
+      allItems,
+      externalEntries,
+    );
   }
 
   private async findAssignmentsInRange(
@@ -409,11 +451,47 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     return itemsByDate;
   }
 
+
+  private async findExternalEntriesInRange(
+    fromDateLocal: string,
+    toDateLocal: string,
+  ): Promise<InputDayExternalEntry[]> {
+    return this.externalEntryRepo
+      .createQueryBuilder('entry')
+      .leftJoinAndSelect('entry.inputDay', 'inputDay')
+      .leftJoinAndSelect('entry.slot', 'slot')
+      .where('inputDay.dateLocal >= :fromDateLocal', { fromDateLocal })
+      .andWhere('inputDay.dateLocal <= :toDateLocal', { toDateLocal })
+      .orderBy('inputDay.dateLocal', 'ASC')
+      .addOrderBy('entry.id', 'ASC')
+      .getMany();
+  }
+
+  private groupExternalEntriesByDate(
+    entries: InputDayExternalEntry[],
+  ): Map<string, InputDayExternalEntry[]> {
+    const entriesByDate = new Map<string, InputDayExternalEntry[]>();
+
+    entries.forEach((entry) => {
+      const dateLocal = entry.inputDay?.dateLocal;
+      if (!dateLocal) {
+        return;
+      }
+
+      const dateEntries = entriesByDate.get(dateLocal) ?? [];
+      dateEntries.push(entry);
+      entriesByDate.set(dateLocal, dateEntries);
+    });
+
+    return entriesByDate;
+  }
+
   private async composeInputDayResponse(
     dateLocal: string,
     timezone: string,
     context: DayContext,
     allItems: InputDayItem[],
+    externalEntries: InputDayExternalEntry[] = [],
     options: { includeTemplateStock?: boolean } = {},
   ) {
     const orderedSlots = [...context.slots].sort(
@@ -423,7 +501,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     );
     const slotMap = new Map<
       string,
-      { descriptor: SlotDescriptor; items: InputDayItemSummary[] }
+      { descriptor: SlotDescriptor; items: NutritionEntrySummary[] }
     >();
     orderedSlots.forEach((slot) => {
       slotMap.set(slot.slotKey, {
@@ -472,6 +550,22 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       }
     });
 
+    const flattenedExternalEntries = externalEntries.map((entry) =>
+      this.buildExternalEntrySummary(entry),
+    );
+    flattenedExternalEntries.forEach((entry) => {
+      const matchingSlot =
+        (entry.slotKey ? (slotMap.get(entry.slotKey)?.descriptor ?? null) : null) ??
+        this.slotResolver.resolveForDateTime(
+          new Date(entry.occurredAt),
+          orderedSlots,
+          timezone,
+        );
+      if (matchingSlot) {
+        slotMap.get(matchingSlot.slotKey)?.items.push(entry);
+      }
+    });
+
     const templateItems = await this.buildInputDayTemplateItems(
       context.template,
       allItems,
@@ -510,11 +604,12 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       };
     });
 
+    const enteredItems = [...flattenedItems, ...flattenedExternalEntries];
     const dayAggregation = this.nutritionAccumulator.aggregateNutrition(
-      flattenedItems,
+      enteredItems,
       dayTargetKeys,
     );
-    const projectedItems = [...flattenedItems, ...pendingTemplateItems];
+    const projectedItems = [...enteredItems, ...pendingTemplateItems];
     const projectedTotalsBySlot = Array.from(slotMap.values()).map((entry) => {
       const slotTargets = entry.descriptor.nutritionValue;
       const slotItems = [
@@ -576,6 +671,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
         : null,
       templateItems,
       items: flattenedItems,
+      externalEntries: flattenedExternalEntries,
       totalsMacros: {
         bySlot: totalsBySlot,
         dayTotal: dayAggregation.totals,
@@ -601,6 +697,31 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
             targetSource: dayTargetSource,
           }
         : null,
+    };
+  }
+
+  private buildExternalEntrySummary(
+    entry: InputDayExternalEntry,
+  ): InputDayExternalEntrySummary {
+    const dateLocal = entry.inputDay?.dateLocal ?? '';
+    return {
+      id: entry.id,
+      dateLocal,
+      name: entry.name,
+      paymentStatus: entry.paymentStatus,
+      priceAmount: entry.priceAmount,
+      insertedAt: this.resolveDateToIsoString(entry.insertedAt),
+      occurredAt: this.resolveDateToIsoString(entry.occurredAt),
+      slotId: entry.slot?.id ?? entry.slotId ?? null,
+      slotKey: this.resolveStoredExternalSlotKey(entry),
+      restaurantName: entry.restaurantName,
+      note: entry.note,
+      nutritionValue: {
+        energyKcal: this.roundNumber(entry.energyKcal),
+        proteins: this.roundNumber(entry.proteins),
+        carbs: this.roundNumber(entry.carbs),
+        lipids: this.roundNumber(entry.lipids),
+      },
     };
   }
 
@@ -847,6 +968,14 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     item: Pick<TemplateItem, 'slot' | 'slotKey'>,
   ): string | null {
     const resolved = item.slot?.key ?? item.slotKey ?? null;
+    return resolved?.trim().length ? resolved.trim() : null;
+  }
+
+
+  private resolveStoredExternalSlotKey(
+    entry: Pick<InputDayExternalEntry, 'slot' | 'slotKey'>,
+  ): string | null {
+    const resolved = entry.slot?.key ?? entry.slotKey ?? null;
     return resolved?.trim().length ? resolved.trim() : null;
   }
 
