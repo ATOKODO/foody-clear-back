@@ -60,6 +60,7 @@ import { SlotResolver } from 'src/contexts/planning/domain/services/slot-resolve
 import { LocalDate } from 'src/contexts/planning/domain/value-objects/local-date';
 import { TemplateAggregate } from 'src/contexts/planning/domain/aggregates/template.aggregate';
 import { InputDayAggregate } from 'src/contexts/planning/domain/aggregates/input-day.aggregate';
+import { MealPrepService } from 'src/meal-prep/meal-prep.service';
 
 type NutritionTotalsOrStatus = Record<string, number | string>;
 type DayTargetSource = 'daySet' | 'cycle' | 'none';
@@ -100,8 +101,14 @@ type TemplateItemStockByInventory = {
 
 type InputDayTemplateItemSummary = {
   id: number;
-  productId: number;
+  itemType: 'product' | 'dish' | 'meal';
+  productId: number | null;
   productName: string;
+  dishId: number | null;
+  dishName: string | null;
+  mealId: number | null;
+  mealName: string | null;
+  displayName: string;
   qty: number;
   qtyUnit: ProductQuantityInputUnit | null;
   qtyNormalized: number;
@@ -116,6 +123,14 @@ type InputDayTemplateItemSummary = {
   };
   stockByInventory: TemplateItemStockByInventory[];
   nutritionValue: NutritionTotals;
+  resolvedProducts?: Array<{
+    productId: number;
+    productName: string;
+    qty: number;
+    qtyUnit: ProductQuantityInputUnit | null;
+    qtyNormalized: number | null;
+    product: Product;
+  }>;
 };
 
 type ParsedSlotInput = {
@@ -187,6 +202,8 @@ export class InputDayService implements InputDayCommandsPort {
 
     @InjectRepository(TemplateItem)
     private readonly templateItemRepo: Repository<TemplateItem>,
+
+    private readonly mealPrepService: MealPrepService,
   ) {}
 
   async getInputDay(dateLocal: string, timezone = 'UTC') {
@@ -327,29 +344,58 @@ export class InputDayService implements InputDayCommandsPort {
         dayContext,
         resolvedSlot,
       );
-      const slotInput = {
-        productId: templateItem.product.id,
-        inventoryIds,
-        qty: templateItem.qty,
-        ...(templateItem.qtyUnit ? { qtyUnit: templateItem.qtyUnit } : {}),
-        ...(resolvedSlot?.id ? { slotId: resolvedSlot.id } : {}),
-        ...(resolvedSlotKey ? { slotKey: resolvedSlotKey } : {}),
-      } as CreateInputDayItemDto;
-
-      await this.createItemForContext(
-        manager,
+      const occurredAt = this.buildTemplateOccurredAt(
         normalizedDateLocal,
-        dayContext,
-        slotInput,
-        {
-          templateItem,
-          occurredAt: this.buildTemplateOccurredAt(
-            normalizedDateLocal,
-            templateItem,
-            resolvedSlot,
-          ),
-        },
+        templateItem,
+        resolvedSlot,
       );
+
+      if ((templateItem.itemType ?? 'product') === 'product') {
+        const slotInput = {
+          productId: templateItem.product!.id,
+          inventoryIds,
+          qty: templateItem.qty,
+          ...(templateItem.qtyUnit ? { qtyUnit: templateItem.qtyUnit } : {}),
+          ...(resolvedSlot?.id ? { slotId: resolvedSlot.id } : {}),
+          ...(resolvedSlotKey ? { slotKey: resolvedSlotKey } : {}),
+        } as CreateInputDayItemDto;
+
+        await this.createItemForContext(
+          manager,
+          normalizedDateLocal,
+          dayContext,
+          slotInput,
+          {
+            templateItem,
+            occurredAt,
+          },
+        );
+        return;
+      }
+
+      const requirements = await this.mealPrepService.resolveTemplateItemRequirements(templateItem);
+      for (const { product, qtyNormalized } of requirements.values()) {
+        const qtyUnit = this.getDefaultInputUnit(product.quantityUnit) as ProductQuantityInputUnit;
+        const slotInput = {
+          productId: product.id,
+          inventoryIds,
+          qty: this.toProductUnits(product, qtyNormalized),
+          qtyUnit,
+          ...(resolvedSlot?.id ? { slotId: resolvedSlot.id } : {}),
+          ...(resolvedSlotKey ? { slotKey: resolvedSlotKey } : {}),
+        } as CreateInputDayItemDto;
+
+        await this.createItemForContext(
+          manager,
+          normalizedDateLocal,
+          dayContext,
+          slotInput,
+          {
+            templateItem,
+            occurredAt,
+          },
+        );
+      }
     });
 
     return this.buildInputDayResponse(normalizedDateLocal, 'UTC');
@@ -523,17 +569,34 @@ export class InputDayService implements InputDayCommandsPort {
       const item = await this.findItemOrFail(itemId, manager, true);
       this.assertItemDate(item, normalizedDateLocal);
 
-      if (item.inventoryId) {
-        const qtyNormalized = this.resolveStoredQtyNormalized(item);
-        await this.inventoryStockPort.restore(transactionContext, {
-          inventoryId: item.inventoryId,
-          productId: item.product.id,
-          productQuantityNormalized: item.product.quantityNormalized ?? null,
-          qtyNormalized,
-        });
+      const itemsToRemove = item.templateItemId
+        ? await manager.getRepository(InputDayItem).find({
+            where: {
+              templateItemId: item.templateItemId,
+              inputDay: { dateLocal: normalizedDateLocal },
+            },
+            relations: {
+              inputDay: true,
+              product: true,
+              inventory: true,
+              templateItem: true,
+            },
+          })
+        : [item];
+
+      for (const currentItem of itemsToRemove) {
+        if (currentItem.inventoryId) {
+          const qtyNormalized = this.resolveStoredQtyNormalized(currentItem);
+          await this.inventoryStockPort.restore(transactionContext, {
+            inventoryId: currentItem.inventoryId,
+            productId: currentItem.product.id,
+            productQuantityNormalized: currentItem.product.quantityNormalized ?? null,
+            qtyNormalized,
+          });
+        }
       }
 
-      await manager.getRepository(InputDayItem).remove(item);
+      await manager.getRepository(InputDayItem).remove(itemsToRemove);
     });
   }
 
@@ -797,31 +860,6 @@ export class InputDayService implements InputDayCommandsPort {
     }
 
     const templateItems = template.items ?? [];
-    const productIds = Array.from(
-      new Set(templateItems.map((item) => item.product.id)),
-    );
-    const inventories = await this.inventoryRepo.find({
-      order: {
-        name: 'ASC',
-        id: 'ASC',
-      },
-    });
-    const inventoryProducts =
-      productIds.length > 0
-        ? await this.inventoryProductRepo.find({
-            where: {
-              productId: In(productIds),
-            },
-            relations: {
-              inventory: true,
-            },
-          })
-        : [];
-    const availabilityByProductId = this.buildAvailabilityByProductId(
-      productIds,
-      inventories,
-      inventoryProducts,
-    );
     const convertedItemByTemplateItemId = new Map<number, InputDayItem>();
     items.forEach((item) => {
       const templateItemId =
@@ -836,49 +874,56 @@ export class InputDayService implements InputDayCommandsPort {
       convertedItemByTemplateItemId.set(templateItemId, item);
     });
 
-    return templateItems.map((templateItem) => {
-      const qtyNormalized =
-        this.resolveStoredTemplateQtyNormalized(templateItem);
-      const stock = availabilityByProductId.get(templateItem.product.id) ?? {
-        totalAvailableNormalized: 0,
-        stockByInventory: inventories.map((inventory) => ({
-          inventoryId: inventory.id,
-          inventoryName: inventory.name,
-          qtyAvailableNormalized: 0,
-        })),
-      };
-      const convertedItem =
-        convertedItemByTemplateItemId.get(templateItem.id) ?? null;
+    return Promise.all(
+      templateItems.map(async (templateItem) => {
+        const qtyNormalized =
+          this.resolveStoredTemplateQtyNormalized(templateItem);
+        const requirements =
+          await this.mealPrepService.resolveTemplateItemRequirements(
+            templateItem,
+          );
+        const [resolvedProducts, stock] = await Promise.all([
+          this.mealPrepService.buildResolvedProductPayload(requirements),
+          this.mealPrepService.buildAggregateAvailability(requirements),
+        ]);
+        const convertedItem =
+          convertedItemByTemplateItemId.get(templateItem.id) ?? null;
 
-      return {
-        id: templateItem.id,
-        productId: templateItem.product.id,
-        productName: templateItem.product.name,
-        qty: templateItem.qty,
-        qtyUnit: templateItem.qtyUnit ?? null,
-        qtyNormalized,
-        slotId: templateItem.slot?.id ?? null,
-        slotKey: this.resolveStoredTemplateSlotKey(templateItem),
-        preferredTime: templateItem.preferredTime || '06:00:00',
-        status: convertedItem ? 'converted' : 'pending',
-        convertedItemId: convertedItem?.id ?? null,
-        stockAvailability: {
-          enoughStock: stock.totalAvailableNormalized >= qtyNormalized,
-          totalAvailableNormalized: this.roundNumber(
-            stock.totalAvailableNormalized,
-          ),
-          requestedQtyNormalized: this.roundNumber(qtyNormalized),
-        },
-        stockByInventory: stock.stockByInventory.map((entry) => ({
-          ...entry,
-          enoughStock: entry.qtyAvailableNormalized >= qtyNormalized,
-        })),
-        nutritionValue: this.computeItemNutritionValue(
-          templateItem.product,
+        return {
+          id: templateItem.id,
+          itemType: templateItem.itemType ?? 'product',
+          productId: templateItem.product?.id ?? null,
+          productName:
+            templateItem.product?.name ??
+            templateItem.dish?.name ??
+            templateItem.meal?.name ??
+            'Element sans nom',
+          dishId: templateItem.dish?.id ?? null,
+          dishName: templateItem.dish?.name ?? null,
+          mealId: templateItem.meal?.id ?? null,
+          mealName: templateItem.meal?.name ?? null,
+          displayName:
+            templateItem.product?.name ??
+            templateItem.dish?.name ??
+            templateItem.meal?.name ??
+            'Element sans nom',
+          qty: templateItem.qty,
+          qtyUnit: templateItem.qtyUnit ?? null,
           qtyNormalized,
-        ),
-      };
-    });
+          slotId: templateItem.slot?.id ?? null,
+          slotKey: this.resolveStoredTemplateSlotKey(templateItem),
+          preferredTime: templateItem.preferredTime || '06:00:00',
+          status: convertedItem ? 'converted' : 'pending',
+          convertedItemId: convertedItem?.id ?? null,
+          stockAvailability: stock.stockAvailability,
+          stockByInventory: stock.stockByInventory,
+          nutritionValue: this.computeResolvedTemplateNutritionValue(
+            requirements,
+          ),
+          resolvedProducts,
+        };
+      }),
+    );
   }
 
   private buildAvailabilityByProductId(
@@ -1173,6 +1218,27 @@ export class InputDayService implements InputDayCommandsPort {
           product: {
             nutritionValues: true,
           },
+          dish: {
+            items: {
+              product: {
+                nutritionValues: true,
+              },
+            },
+          },
+          meal: {
+            items: {
+              product: {
+                nutritionValues: true,
+              },
+              dish: {
+                items: {
+                  product: {
+                    nutritionValues: true,
+                  },
+                },
+              },
+            },
+          },
         },
       },
     });
@@ -1199,6 +1265,27 @@ export class InputDayService implements InputDayCommandsPort {
         slot: true,
         product: {
           nutritionValues: true,
+        },
+        dish: {
+          items: {
+            product: {
+              nutritionValues: true,
+            },
+          },
+        },
+        meal: {
+          items: {
+            product: {
+              nutritionValues: true,
+            },
+            dish: {
+              items: {
+                product: {
+                  nutritionValues: true,
+                },
+              },
+            },
+          },
         },
       },
     });
@@ -1473,6 +1560,10 @@ export class InputDayService implements InputDayCommandsPort {
       return item.qtyNormalized;
     }
 
+    if (!item.product) {
+      return item.qty;
+    }
+
     const fallbackUnit =
       item.qtyUnit ??
       this.getDefaultInputUnit(item.product.quantityUnit ?? null);
@@ -1480,6 +1571,25 @@ export class InputDayService implements InputDayCommandsPort {
       this.toCatalogProductRecord(item.product),
       item.qty,
       fallbackUnit,
+    );
+  }
+
+  private computeResolvedTemplateNutritionValue(
+    requirements: Map<number, { product: Product; qtyNormalized: number }>,
+  ): NutritionTotals {
+    const totals: NutritionTotals = {};
+    requirements.forEach(({ product, qtyNormalized }) => {
+      const nutritionValue = this.computeItemNutritionValue(
+        product,
+        qtyNormalized,
+      );
+      Object.entries(nutritionValue).forEach(([key, value]) => {
+        totals[key] = (totals[key] ?? 0) + value;
+      });
+    });
+
+    return Object.fromEntries(
+      Object.entries(totals).map(([key, value]) => [key, this.roundNumber(value)]),
     );
   }
 

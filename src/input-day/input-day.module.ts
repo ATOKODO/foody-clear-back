@@ -25,9 +25,11 @@ import { CATALOG_PRODUCT_PORT } from 'src/contexts/planning/application/ports/ca
 import { INVENTORY_STOCK_PORT } from 'src/contexts/planning/application/ports/inventory-stock.port';
 import { INPUT_DAY_COMMANDS_PORT } from 'src/contexts/planning/application/ports/input-day-commands.port';
 import { inputDayUseCaseProviders } from 'src/contexts/planning/application/use-cases/input-day.use-cases';
+import { MealPrepModule } from 'src/meal-prep/meal-prep.module';
 
 @Module({
   imports: [
+    MealPrepModule,
     TypeOrmModule.forFeature([
       InputDay,
       InputDayItem,

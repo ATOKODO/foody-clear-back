@@ -637,6 +637,27 @@ export class TemplateService {
           product: {
             nutritionValues: true,
           },
+          dish: {
+            items: {
+              product: {
+                nutritionValues: true,
+              },
+            },
+          },
+          meal: {
+            items: {
+              product: {
+                nutritionValues: true,
+              },
+              dish: {
+                items: {
+                  product: {
+                    nutritionValues: true,
+                  },
+                },
+              },
+            },
+          },
         },
       },
     });

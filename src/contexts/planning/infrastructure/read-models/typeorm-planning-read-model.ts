@@ -26,6 +26,7 @@ import {
 import { QuantityNormalizer } from '../../domain/services/quantity-normalizer';
 import { LocalDate } from '../../domain/value-objects/local-date';
 import { CycleAggregate } from '../../domain/aggregates/cycle.aggregate';
+import { MealPrepService } from 'src/meal-prep/meal-prep.service';
 
 type DayTargetSource = 'daySet' | 'cycle' | 'none';
 type TemplateAssociationSource = 'manual' | 'daySet' | 'cycle' | 'none';
@@ -78,8 +79,14 @@ type NutritionEntrySummary = {
 
 type InputDayTemplateItemSummary = {
   id: number;
-  productId: number;
+  itemType: 'product' | 'dish' | 'meal';
+  productId: number | null;
   productName: string;
+  dishId: number | null;
+  dishName: string | null;
+  mealId: number | null;
+  mealName: string | null;
+  displayName: string;
   qty: number;
   qtyUnit: string | null;
   qtyNormalized: number;
@@ -99,6 +106,14 @@ type InputDayTemplateItemSummary = {
     enoughStock: boolean;
   }>;
   nutritionValue: NutritionTotals;
+  resolvedProducts: Array<{
+    productId: number;
+    productName: string;
+    qty: number;
+    qtyUnit: string | null;
+    qtyNormalized: number | null;
+    product: unknown;
+  }>;
 };
 
 type DayContext = {
@@ -137,6 +152,8 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
 
     @Inject(INVENTORY_STOCK_PORT)
     private readonly inventoryStockPort: InventoryStockPort,
+
+    private readonly mealPrepService: MealPrepService,
   ) {}
 
   async getInputDay(dateLocal: string, timezone = 'UTC'): Promise<unknown> {
@@ -736,21 +753,6 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
 
     const hydratedTemplate = await this.loadTemplateItems(template);
     const templateItems = hydratedTemplate.items ?? [];
-    const productIds = Array.from(
-      new Set(templateItems.map((item) => item.product.id)),
-    );
-    const [inventories, availabilities] = options.includeStock
-      ? await Promise.all([
-          this.inventoryStockPort.listInventories(),
-          this.inventoryStockPort.getAvailability(productIds),
-        ])
-      : [[], [] as ProductStockAvailability[]];
-    const availabilityByProductId = new Map(
-      availabilities.map((availability) => [
-        availability.productId,
-        availability,
-      ]),
-    );
     const convertedItemByTemplateItemId = new Map<number, InputDayItem>();
     items.forEach((item) => {
       const templateItemId =
@@ -765,36 +767,50 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       convertedItemByTemplateItemId.set(templateItemId, item);
     });
 
-    return templateItems.map((templateItem) => {
-      const qtyNormalized =
-        this.resolveStoredTemplateQtyNormalized(templateItem);
-      const availability =
-        availabilityByProductId.get(templateItem.product.id) ??
-        this.buildEmptyAvailability(templateItem.product.id, inventories);
-      const stock = this.buildTemplateStockSummary(qtyNormalized, availability);
-      const convertedItem =
-        convertedItemByTemplateItemId.get(templateItem.id) ?? null;
+    return Promise.all(
+      templateItems.map(async (templateItem) => {
+        const qtyNormalized = this.resolveStoredTemplateQtyNormalized(templateItem);
+        const requirements = await this.mealPrepService.resolveTemplateItemRequirements(templateItem);
+        const [resolvedProducts, stock] = await Promise.all([
+          this.mealPrepService.buildResolvedProductPayload(requirements),
+          this.mealPrepService.buildAggregateAvailability(requirements),
+        ]);
+        const convertedItem =
+          convertedItemByTemplateItemId.get(templateItem.id) ?? null;
 
-      return {
-        id: templateItem.id,
-        productId: templateItem.product.id,
-        productName: templateItem.product.name,
-        qty: templateItem.qty,
-        qtyUnit: templateItem.qtyUnit ?? null,
-        qtyNormalized,
-        slotId: templateItem.slot?.id ?? null,
-        slotKey: this.resolveStoredTemplateSlotKey(templateItem),
-        preferredTime: templateItem.preferredTime || '06:00:00',
-        status: convertedItem ? 'converted' : 'pending',
-        convertedItemId: convertedItem?.id ?? null,
-        stockAvailability: stock.stockAvailability,
-        stockByInventory: stock.stockByInventory,
-        nutritionValue: this.nutritionAccumulator.computeItemNutritionValue(
-          templateItem.product.nutritionValues,
+        return {
+          id: templateItem.id,
+          itemType: templateItem.itemType ?? 'product',
+          productId: templateItem.product?.id ?? null,
+          productName:
+            templateItem.product?.name ??
+            templateItem.dish?.name ??
+            templateItem.meal?.name ??
+            'Element sans nom',
+          dishId: templateItem.dish?.id ?? null,
+          dishName: templateItem.dish?.name ?? null,
+          mealId: templateItem.meal?.id ?? null,
+          mealName: templateItem.meal?.name ?? null,
+          displayName:
+            templateItem.product?.name ??
+            templateItem.dish?.name ??
+            templateItem.meal?.name ??
+            'Element sans nom',
+          qty: templateItem.qty,
+          qtyUnit: templateItem.qtyUnit ?? null,
           qtyNormalized,
-        ),
-      };
-    });
+          slotId: templateItem.slot?.id ?? null,
+          slotKey: this.resolveStoredTemplateSlotKey(templateItem),
+          preferredTime: templateItem.preferredTime || '06:00:00',
+          status: convertedItem ? 'converted' : 'pending',
+          convertedItemId: convertedItem?.id ?? null,
+          stockAvailability: stock.stockAvailability,
+          stockByInventory: stock.stockByInventory,
+          nutritionValue: this.computeResolvedRequirementsNutritionValue(requirements),
+          resolvedProducts,
+        };
+      }),
+    );
   }
 
   private async loadTemplateItems(template: Template): Promise<Template> {
@@ -813,6 +829,27 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
             slot: true,
             product: {
               nutritionValues: true,
+            },
+            dish: {
+              items: {
+                product: {
+                  nutritionValues: true,
+                },
+              },
+            },
+            meal: {
+              items: {
+                product: {
+                  nutritionValues: true,
+                },
+                dish: {
+                  items: {
+                    product: {
+                      nutritionValues: true,
+                    },
+                  },
+                },
+              },
             },
           },
         },
@@ -855,6 +892,25 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
         enoughStock: entry.qtyAvailableNormalized >= qtyNormalized,
       })),
     };
+  }
+
+  private computeResolvedRequirementsNutritionValue(
+    requirements: Map<number, { product: { nutritionValues?: unknown[] }; qtyNormalized: number }>,
+  ): NutritionTotals {
+    const totals: NutritionTotals = {};
+    requirements.forEach(({ product, qtyNormalized }) => {
+      const nutritionValue = this.nutritionAccumulator.computeItemNutritionValue(
+        (product.nutritionValues ?? []) as never[],
+        qtyNormalized,
+      );
+      Object.entries(nutritionValue).forEach(([key, value]) => {
+        totals[key] = (totals[key] ?? 0) + value;
+      });
+    });
+
+    return Object.fromEntries(
+      Object.entries(totals).map(([key, value]) => [key, this.roundNumber(value)]),
+    );
   }
 
   private buildSlotDescriptor(slot: any): SlotDescriptor {
@@ -933,6 +989,10 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
   private resolveStoredTemplateQtyNormalized(item: TemplateItem): number {
     if (item.qtyNormalized != null) {
       return item.qtyNormalized;
+    }
+
+    if (!item.product) {
+      return item.qty;
     }
 
     return QuantityNormalizer.computeQtyNormalized(
