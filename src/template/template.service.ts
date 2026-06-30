@@ -152,40 +152,7 @@ export class TemplateService {
   }
 
   async findAll() {
-    const templates = await this.templateRepo.find({
-      relations: {
-        items: {
-          slot: true,
-          product: {
-            nutritionValues: true,
-          },
-          dish: {
-            items: {
-              product: {
-                nutritionValues: true,
-              },
-            },
-          },
-          meal: {
-            items: {
-              product: {
-                nutritionValues: true,
-              },
-              dish: {
-                items: {
-                  product: {
-                    nutritionValues: true,
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-      order: {
-        id: 'ASC',
-      },
-    });
+    const templates = await this.loadTemplates();
 
     return Promise.all(
       templates.map((template) => this.buildTemplateResponse(template, null)),
@@ -348,13 +315,12 @@ export class TemplateService {
     template: Template,
     compareDaySet: DaySet | null,
   ) {
-    const reloadedTemplate = await this.findTemplateOrFail(template.id);
     const comparisonTargets = compareDaySet
       ? this.asNullableNutritionTotals(
           this.extractNutritionTotals(compareDaySet.nutritionValues),
         )
       : null;
-    const slots = this.buildComparisonSlots(reloadedTemplate, compareDaySet);
+    const slots = this.buildComparisonSlots(template, compareDaySet);
     const slotMap = new Map<
       string,
       { descriptor: SlotDescriptor; items: TemplateItemResponse[] }
@@ -367,14 +333,41 @@ export class TemplateService {
       });
     });
 
+    const itemRequirements = await Promise.all(
+      (template.items ?? []).map(async (item) => ({
+        item,
+        qtyNormalized: this.resolveStoredQtyNormalized(item),
+        requirements: await this.mealPrepService.resolveTemplateItemRequirements(item),
+      })),
+    );
+
+    const productIds = Array.from(
+      new Set(itemRequirements.flatMap(({ requirements }) => Array.from(requirements.keys()))),
+    );
+    const [inventories, inventoryProducts] = await Promise.all([
+      this.inventoryRepo.find({
+        order: { name: 'ASC', id: 'ASC' },
+      }),
+      productIds.length
+        ? this.inventoryProductRepo.find({
+            where: { productId: In(productIds) },
+          })
+        : Promise.resolve([]),
+    ]);
+    const availabilityByProductId = this.buildAvailabilityByProductId(
+      productIds,
+      inventories,
+      inventoryProducts,
+    );
+
     const items = await Promise.all(
-      (reloadedTemplate.items ?? []).map(async (item) => {
-        const qtyNormalized = this.resolveStoredQtyNormalized(item);
-        const requirements = await this.mealPrepService.resolveTemplateItemRequirements(item);
-        const [resolvedProducts, stock] = await Promise.all([
-          this.mealPrepService.buildResolvedProductPayload(requirements),
-          this.mealPrepService.buildAggregateAvailability(requirements),
-        ]);
+      itemRequirements.map(async ({ item, qtyNormalized, requirements }) => {
+        const resolvedProducts = await this.mealPrepService.buildResolvedProductPayload(requirements);
+        const stock = this.buildTemplateItemStock(
+          requirements,
+          inventories,
+          availabilityByProductId,
+        );
         const summary: TemplateItemResponse = {
           id: item.id,
           itemType: item.itemType ?? 'product',
@@ -434,8 +427,8 @@ export class TemplateService {
     );
 
     return {
-      id: reloadedTemplate.id,
-      title: reloadedTemplate.title,
+      id: template.id,
+      title: template.title,
       items,
       comparisonDaySet: compareDaySet
         ? {
@@ -552,6 +545,93 @@ export class TemplateService {
     );
   }
 
+  private buildTemplateItemStock(
+    requirements: Map<
+      number,
+      {
+        product: Product;
+        qtyNormalized: number;
+      }
+    >,
+    inventories: Inventory[],
+    availabilityByProductId: Map<
+      number,
+      {
+        totalAvailableNormalized: number;
+        stockByInventory: Array<{
+          inventoryId: number;
+          inventoryName: string;
+          qtyAvailableNormalized: number;
+        }>;
+      }
+    >,
+  ): {
+    stockAvailability: TemplateItemResponse['stockAvailability'];
+    stockByInventory: TemplateStockByInventory[];
+  } {
+    let enoughStock = true;
+    let requestedQtyNormalized = 0;
+    let totalAvailableNormalized = 0;
+    const stockByInventory = new Map<
+      number,
+      {
+        inventoryId: number;
+        inventoryName: string;
+        qtyAvailableNormalized: number;
+        enoughStock: boolean;
+      }
+    >(
+      inventories.map((inventory) => [
+        inventory.id,
+        {
+          inventoryId: inventory.id,
+          inventoryName: inventory.name,
+          qtyAvailableNormalized: 0,
+          enoughStock: true,
+        },
+      ]),
+    );
+
+    for (const { product, qtyNormalized } of requirements.values()) {
+      const availability = availabilityByProductId.get(product.id);
+      const availableQtyNormalized = availability?.totalAvailableNormalized ?? 0;
+      requestedQtyNormalized += qtyNormalized;
+      totalAvailableNormalized += availableQtyNormalized;
+      enoughStock = enoughStock && availableQtyNormalized + 1e-6 >= qtyNormalized;
+
+      inventories.forEach((inventory) => {
+        const current = stockByInventory.get(inventory.id);
+        const inventoryStock =
+          availability?.stockByInventory.find((entry) => entry.inventoryId === inventory.id) ?? null;
+        const nextAvailable =
+          (current?.qtyAvailableNormalized ?? 0) +
+          (inventoryStock?.qtyAvailableNormalized ?? 0);
+
+        stockByInventory.set(inventory.id, {
+          inventoryId: inventory.id,
+          inventoryName: inventory.name,
+          qtyAvailableNormalized: this.roundNumber(nextAvailable),
+          enoughStock:
+            (current?.enoughStock ?? true) &&
+            (inventoryStock?.qtyAvailableNormalized ?? 0) + 1e-6 >= qtyNormalized,
+        });
+      });
+    }
+
+    return {
+      stockAvailability: {
+        enoughStock,
+        totalAvailableNormalized: this.roundNumber(totalAvailableNormalized),
+        requestedQtyNormalized: this.roundNumber(requestedQtyNormalized),
+      },
+      stockByInventory: Array.from(stockByInventory.values()).sort(
+        (left, right) =>
+          left.inventoryName.localeCompare(right.inventoryName, 'fr') ||
+          left.inventoryId - right.inventoryId,
+      ),
+    };
+  }
+
   private async buildTemplateItem(
     template: Template,
     dto: CreateTemplateItemDto,
@@ -629,44 +709,60 @@ export class TemplateService {
   }
 
   private async findTemplateOrFail(id: number): Promise<Template> {
-    const template = await this.templateRepo.findOne({
-      where: { id },
-      relations: {
-        items: {
-          slot: true,
-          product: {
-            nutritionValues: true,
-          },
-          dish: {
-            items: {
-              product: {
-                nutritionValues: true,
-              },
-            },
-          },
-          meal: {
-            items: {
-              product: {
-                nutritionValues: true,
-              },
-              dish: {
-                items: {
-                  product: {
-                    nutritionValues: true,
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
+    const [template] = await this.loadTemplates([id]);
 
     if (!template) {
       throw new NotFoundException(`Template with id ${id} not found`);
     }
 
     return template;
+  }
+
+  private async loadTemplates(ids?: number[]): Promise<Template[]> {
+    const templateQuery = this.templateRepo
+      .createQueryBuilder('template')
+      .select(['template.id', 'template.title'])
+      .orderBy('template.id', 'ASC');
+
+    if (ids?.length) {
+      templateQuery.where('template.id IN (:...ids)', { ids });
+    }
+
+    const templates = await templateQuery.getMany();
+    if (!templates.length) {
+      return [];
+    }
+
+    const templateIds = templates.map((template) => template.id);
+    const items = await this.templateItemRepo.find({
+      where: {
+        template: {
+          id: In(templateIds),
+        },
+      },
+      relations: {
+        template: true,
+      },
+      order: { id: 'ASC' },
+    });
+
+    const itemsByTemplateId = new Map<number, TemplateItem[]>();
+    items.forEach((item) => {
+      const templateId = item.template?.id;
+      if (typeof templateId !== 'number') {
+        return;
+      }
+
+      const bucket = itemsByTemplateId.get(templateId) ?? [];
+      bucket.push(item);
+      itemsByTemplateId.set(templateId, bucket);
+    });
+
+    templates.forEach((template) => {
+      template.items = itemsByTemplateId.get(template.id) ?? [];
+    });
+
+    return templates;
   }
 
   private async findTemplateItemOrFail(itemId: number): Promise<TemplateItem> {

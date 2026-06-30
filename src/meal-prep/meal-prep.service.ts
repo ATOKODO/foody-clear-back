@@ -483,7 +483,9 @@ export class MealPrepService {
     dish: PreparedDish,
     multiplier: number,
   ): Promise<Map<number, ResolvedProductRequirement>> {
-    const hydratedDish = await this.findPreparedDishEntityOrFail(dish.id);
+    const hydratedDish = this.hasHydratedDishItems(dish)
+      ? dish
+      : await this.findPreparedDishEntityOrFail(dish.id);
     const requirements = new Map<number, ResolvedProductRequirement>();
 
     for (const item of hydratedDish.items ?? []) {
@@ -503,7 +505,9 @@ export class MealPrepService {
     meal: PreparedMeal,
     multiplier: number,
   ): Promise<Map<number, ResolvedProductRequirement>> {
-    const hydratedMeal = await this.findPreparedMealEntityOrFail(meal.id);
+    const hydratedMeal = this.hasHydratedMealItems(meal)
+      ? meal
+      : await this.findPreparedMealEntityOrFail(meal.id);
     const requirements = new Map<number, ResolvedProductRequirement>();
 
     for (const item of hydratedMeal.items ?? []) {
@@ -540,6 +544,19 @@ export class MealPrepService {
       product,
       qtyNormalized: (current?.qtyNormalized ?? 0) + qtyNormalized,
     });
+  }
+
+  private hasHydratedDishItems(dish: PreparedDish | null | undefined): boolean {
+    return Array.isArray(dish?.items) && dish.items.every((item) => !!item.product);
+  }
+
+  private hasHydratedMealItems(meal: PreparedMeal | null | undefined): boolean {
+    return (
+      Array.isArray(meal?.items) &&
+      meal.items.every((item) =>
+        item.itemType === 'dish' ? !!item.dish : !!item.product,
+      )
+    );
   }
 
   private async findPreparedDishEntityOrFail(id: number) {
