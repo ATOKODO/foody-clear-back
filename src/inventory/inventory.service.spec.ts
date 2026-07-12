@@ -247,4 +247,89 @@ describe('InventoryService', () => {
       }),
     ).rejects.toThrow(BadRequestException);
   });
+
+  it('should queue reconciled rows for deletion, creation, and zero stock', async () => {
+    const manager = {
+      getRepository: jest.fn().mockReturnValue(inventoryProductRepo),
+    };
+    const product = buildProduct();
+    const current = buildInventoryProduct();
+    const toSave: InventoryProduct[] = [];
+    const toDeleteIds: number[] = [];
+
+    (service as any).queueReconciledRow({
+      manager,
+      inventoryId: 1,
+      productId: 10,
+      current,
+      desired: null,
+      nextNormalized: 0,
+      nextUnits: 0,
+      toSave,
+      toDeleteIds,
+    });
+    expect(toDeleteIds).toEqual([10]);
+
+    toDeleteIds.length = 0;
+    (service as any).queueReconciledRow({
+      manager,
+      inventoryId: 1,
+      productId: 10,
+      current: null,
+      desired: {
+        product,
+        productId: 10,
+        qty: 1,
+        qtyUnit: ProductQuantityInputUnit.UNIT,
+        qtyNormalized: 100,
+        qtyOnHandInUnits: 0.5,
+        purchaseAccountingMode: 'paid',
+      },
+      nextNormalized: 100,
+      nextUnits: 0.5,
+      toSave,
+      toDeleteIds,
+    });
+    expect(toSave).toHaveLength(1);
+    expect(toSave[0]).toEqual(
+      expect.objectContaining({ inventoryId: 1, productId: 10, qtyOnHandNormalized: 100 }),
+    );
+
+    (service as any).queueReconciledRow({
+      manager,
+      inventoryId: 1,
+      productId: 10,
+      current,
+      desired: {
+        product,
+        productId: 10,
+        qty: 0,
+        qtyUnit: ProductQuantityInputUnit.UNIT,
+        qtyNormalized: 0,
+        qtyOnHandInUnits: 0,
+        purchaseAccountingMode: 'paid',
+      },
+      nextNormalized: 0,
+      nextUnits: 0,
+      toSave,
+      toDeleteIds,
+    });
+    expect(toDeleteIds).toContain(10);
+  });
+
+  it('should delete current rows that are absent from reconciliation input', async () => {
+    productRepo.findBy.mockResolvedValue([buildProduct()]);
+    inventoryProductRepo.find.mockResolvedValue([
+      buildInventoryProduct({ productId: 10, product: buildProduct() }),
+      buildInventoryProduct({ id: 2, productId: 11 }),
+    ]);
+
+    await service.reconcileProducts(1, {
+      products: [{ productId: 10, qty: 1 }],
+    });
+
+    expect(inventoryProductRepo.delete).toHaveBeenCalledWith(
+      expect.objectContaining({ inventoryId: 1, productId: expect.anything() }),
+    );
+  });
 });

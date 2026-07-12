@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Category } from 'src/category/entities/category.entity';
 import { GenericProduct } from 'src/generic-product/entities/generic-product.entity';
 import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
@@ -8,6 +8,8 @@ import { NutritionValue } from 'src/nutrition-value/entities/nutrition-value.ent
 import { Tag } from 'src/tag/entities/tag.entity';
 import { Product } from './entities/product.entity';
 import { ProductPriceVersion } from './entities/product-price-version.entity';
+import { PortionUnit } from './enums/portion-unit.enum';
+import { QuantityUnit } from './enums/quantity-unit.enum';
 import { ProductPricingService } from './product-pricing.service';
 import { ProductService } from './product.service';
 
@@ -164,7 +166,7 @@ describe('ProductService', () => {
       expect(result).toEqual(expect.objectContaining({ id: 99, name: 'Test Product' }));
     });
 
-    it('should throw if category not found', async () => {
+  it('should throw if category not found', async () => {
       categoryRepo.findOne.mockResolvedValue(null);
 
       await expect(
@@ -176,6 +178,155 @@ describe('ProductService', () => {
           quantityUnit: 'g',
         } as any),
       ).rejects.toThrow(NotFoundException);
-    });
   });
+
+  it('should cover product reads, updates, removals, portions, nutrition, and price branches', async () => {
+    const existing = {
+      id: 12,
+      name: 'Old product',
+      barcode: 'old',
+      quantityPerUnit: 100,
+      quantityUnit: QuantityUnit.G,
+      quantityNormalized: 100,
+      portionCount: null,
+      portionUnit: null,
+      portionQuantityNormalized: null,
+      price: 3,
+      priceUnit: 'kg',
+      tags: [{ id: 1 }],
+      category: { id: 1 },
+      nutritionValues: [
+        {
+          id: 5,
+          nutritionKey: NutritionKey.PROTEIN,
+          amount: 10,
+          unit: NutritionUnit.G,
+        },
+      ],
+    } as any;
+    productRepo.find.mockResolvedValue([existing]);
+    await expect(service.findAll()).resolves.toEqual([existing]);
+    expect(productPricingService.applyCurrentPriceToMany).toHaveBeenCalledWith([existing]);
+    productRepo.findOne.mockResolvedValue(existing);
+    await expect(service.findOne(12)).resolves.toBe(existing);
+    productRepo.findOne.mockResolvedValue(null);
+    await expect(service.findOne(99)).rejects.toThrow(NotFoundException);
+
+    productRepo.findOne.mockResolvedValue(existing);
+    productRepo.save.mockResolvedValue(existing);
+    categoryRepo.findOne.mockResolvedValue({ id: 2, name: 'New category' });
+    tagRepo.findBy.mockResolvedValue([{ id: 2 }, { id: 3 }]);
+    nutritionRepo.create.mockImplementation((value) => value);
+    nutritionRepo.save.mockResolvedValue([]);
+    productPricingService.resolvePriceAt.mockResolvedValue({
+      price: 3,
+      priceUnit: 'kg',
+      activeVersion: null,
+    });
+    productPricingService.applyCurrentPrice.mockImplementation(async (value) => value);
+    await expect(
+      service.update(12, {
+        name: 'Updated',
+        categoryId: 2,
+        tagIdsToAdd: [2, 3],
+        tagIdsToRemove: [1],
+        quantityPerUnit: 200,
+        quantityUnit: QuantityUnit.G,
+        portionCount: 4,
+        portionUnit: PortionUnit.SLICE,
+        nutritionValuesUpdated: [
+          { id: 5, amount: 12 },
+          {
+            nutritionKey: NutritionKey.PROTEIN,
+            amount: 3,
+            unit: NutritionUnit.G,
+            reference: NutritionReference.PER_100G,
+          },
+        ],
+        price: 4,
+        priceUnit: 'kg',
+      } as any),
+    ).resolves.toBe(existing);
+    expect(existing.name).toBe('Updated');
+    expect(existing.category).toEqual({ id: 2, name: 'New category' });
+    expect(existing.tags).toEqual([{ id: 2 }, { id: 3 }]);
+    expect(existing.quantityNormalized).toBe(200);
+    expect(existing.portionQuantityNormalized).toBe(50);
+    expect(productPricingService.createScheduledPriceVersion).toHaveBeenCalled();
+
+    await service.update(12, { clearCategory: true } as any);
+    expect(existing.category).toBeNull();
+    await expect(
+      service.update(12, { nutritionValuesUpdated: [{ id: 999, amount: 1 }] } as any),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.update(12, { price: null, priceUnit: null } as any),
+    ).rejects.toThrow(BadRequestException);
+
+    productRepo.findOne.mockResolvedValue(existing);
+    productRepo.remove.mockResolvedValue(existing);
+    await expect(service.remove(12)).resolves.toBe(existing);
+    productRepo.findOne.mockResolvedValue(null);
+    await expect(service.remove(12)).rejects.toThrow(NotFoundException);
+
+    const helpers = service as any;
+    expect(helpers.resolvePortionDefinition(100, null, null, null)).toEqual({
+      portionCount: null,
+      portionUnit: null,
+      portionQuantityNormalized: null,
+    });
+    expect(helpers.resolvePortionDefinition(100, 2, PortionUnit.SLICE, null)).toEqual(
+      expect.objectContaining({ portionQuantityNormalized: 50 }),
+    );
+    expect(helpers.resolvePortionDefinition(100, null, PortionUnit.SLICE, 25)).toEqual(
+      expect.objectContaining({ portionQuantityNormalized: 25 }),
+    );
+    expect(helpers.resolvePortionDefinition(100, 2, PortionUnit.SLICE, 25, { bypassIfUntouched: true })).toEqual(
+      expect.objectContaining({ portionCount: 2, portionQuantityNormalized: 25 }),
+    );
+    expect(() => helpers.resolvePortionDefinition(100, 2, null, null)).toThrow(BadRequestException);
+    expect(() => helpers.resolvePortionDefinition(100, null, PortionUnit.SLICE, null)).toThrow(BadRequestException);
+    expect(() => helpers.resolvePortionDefinition(100, 0, PortionUnit.SLICE, null)).toThrow(BadRequestException);
+    expect(() => helpers.resolvePortionDefinition(100, 2, PortionUnit.SLICE, 0)).toThrow(BadRequestException);
+    expect(() => helpers.assertNutritionUnitMatchesKey(NutritionKey.ENERGY_KCAL, NutritionUnit.G)).toThrow(BadRequestException);
+    helpers.assertNutritionUnitMatchesKey(null, null);
+
+    await expect(
+      service.create({
+        name: 'Unit product',
+        quantityPerUnit: 1,
+        quantityUnit: QuantityUnit.UNIT,
+      } as any),
+    ).resolves.toBeDefined();
+    await expect(
+      service.create({
+        name: 'Pack product',
+        quantityPerUnit: 1,
+        quantityUnit: QuantityUnit.PACK,
+      } as any),
+    ).resolves.toBeDefined();
+    expect(() => helpers.resolvePortionDefinition(null, 2, PortionUnit.SLICE, null)).toThrow(
+      BadRequestException,
+    );
+
+    await expect(
+      helpers.updateProductPrice(
+        {} as any,
+        existing,
+        { price: null, priceUnit: null },
+        { price: null, priceUnit: null },
+        new Date(),
+      ),
+    ).resolves.toBeUndefined();
+    await expect(
+      helpers.updateProductPrice(
+        {} as any,
+        existing,
+        { price: 3, priceUnit: 'kg' },
+        { price: 3, priceUnit: 'kg' },
+        new Date(),
+      ),
+    ).resolves.toBeUndefined();
+  });
+});
 });

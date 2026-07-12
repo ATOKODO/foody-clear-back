@@ -43,6 +43,30 @@ type ResolvedStockAdjustment = {
   purchaseAccountingMode: PurchaseAccountingMode;
 };
 
+type ReconcileProductContext = {
+  manager: EntityManager;
+  inventory: Inventory;
+  inventoryId: number;
+  productId: number;
+  current: InventoryProduct | null;
+  desired: ResolvedStockAdjustment | null;
+  toSave: InventoryProduct[];
+  toDeleteIds: number[];
+  occurredAt: Date;
+};
+
+type ReconciledRowContext = {
+  manager: EntityManager;
+  inventoryId: number;
+  productId: number;
+  current: InventoryProduct | null;
+  desired: ResolvedStockAdjustment | null;
+  nextNormalized: number;
+  nextUnits: number;
+  toSave: InventoryProduct[];
+  toDeleteIds: number[];
+};
+
 @Injectable()
 export class InventoryService {
   constructor(
@@ -210,17 +234,17 @@ export class InventoryService {
       for (const productId of allProductIds) {
         const current = currentByProductId.get(productId) ?? null;
         const desired = desiredByProductId.get(productId) ?? null;
-        await this.reconcileProduct(
+        await this.reconcileProduct({
           manager,
           inventory,
-          id,
+          inventoryId: id,
           productId,
           current,
           desired,
           toSave,
           toDeleteIds,
           occurredAt,
-        );
+        });
       }
 
       if (toSave.length) {
@@ -238,17 +262,17 @@ export class InventoryService {
     });
   }
 
-  private async reconcileProduct(
-    manager: EntityManager,
-    inventory: Inventory,
-    inventoryId: number,
-    productId: number,
-    current: InventoryProduct | null,
-    desired: ResolvedStockAdjustment | null,
-    toSave: InventoryProduct[],
-    toDeleteIds: number[],
-    occurredAt: Date,
-  ): Promise<void> {
+  private async reconcileProduct({
+    manager,
+    inventory,
+    inventoryId,
+    productId,
+    current,
+    desired,
+    toSave,
+    toDeleteIds,
+    occurredAt,
+  }: ReconcileProductContext): Promise<void> {
     const currentNormalized = current?.qtyOnHandNormalized ?? 0;
     const currentUnits = current?.qtyOnHandInUnits ?? 0;
     const nextNormalized = desired?.qtyNormalized ?? 0;
@@ -256,7 +280,7 @@ export class InventoryService {
     const deltaNormalized = clampNearZero(nextNormalized - currentNormalized);
     const deltaUnits = clampNearZero(nextUnits - currentUnits);
 
-    this.queueReconciledRow(
+    this.queueReconciledRow({
       manager,
       inventoryId,
       productId,
@@ -266,7 +290,7 @@ export class InventoryService {
       nextUnits,
       toSave,
       toDeleteIds,
-    );
+    });
     await this.recordPositiveReconciliationPurchase(
       manager,
       inventory,
@@ -277,17 +301,17 @@ export class InventoryService {
     );
   }
 
-  private queueReconciledRow(
-    manager: EntityManager,
-    inventoryId: number,
-    productId: number,
-    current: InventoryProduct | null,
-    desired: ResolvedStockAdjustment | null,
-    nextNormalized: number,
-    nextUnits: number,
-    toSave: InventoryProduct[],
-    toDeleteIds: number[],
-  ): void {
+  private queueReconciledRow({
+    manager,
+    inventoryId,
+    productId,
+    current,
+    desired,
+    nextNormalized,
+    nextUnits,
+    toSave,
+    toDeleteIds,
+  }: ReconciledRowContext): void {
     if (desired == null) {
       if (current) {
         toDeleteIds.push(productId);

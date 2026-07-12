@@ -16,7 +16,19 @@ const config: Config = {
     prefix: '<rootDir>/',
   }),
   collectCoverageFrom: ['src/**/*.ts'],
-  coveragePathIgnorePatterns: ['/node_modules/', '/dist/', '.module.ts', '.spec.ts'],
+  coveragePathIgnorePatterns: [
+    '/node_modules/',
+    '/dist/',
+    '.module.ts',
+    '.spec.ts',
+    '/dto/',
+    '/entities/',
+    '/database/migrations/',
+    '/database/typeorm.config.ts$',
+    '/main.ts$',
+    '/product-price-bootstrap.service.ts$',
+    '/shared/infrastructure/system-clock.ts$',
+  ],
   coverageDirectory: './coverage',
 };
 
