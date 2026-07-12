@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { ShoppingList } from './entities/shopping-list.entity';
 import { ShoppingListItem } from './entities/shopping-list-item.entity';
 import { ShoppingListTemplate } from './entities/shopping-list-template.entity';
@@ -49,11 +49,17 @@ export class ShoppingListService {
       const shoppingList = manager.getRepository(ShoppingList).create({
         name: dto.name.trim(),
       });
-      const saved = await manager.getRepository(ShoppingList).save(shoppingList);
+      const saved = await manager
+        .getRepository(ShoppingList)
+        .save(shoppingList);
 
       if (dto.items?.length) {
-        const products = await this.getProductsByIdsOrFail(dto.items.map((item) => item.productId));
-        const productById = new Map(products.map((product) => [product.id, product]));
+        const products = await this.getProductsByIdsOrFail(
+          dto.items.map((item) => item.productId),
+        );
+        const productById = new Map(
+          products.map((product) => [product.id, product]),
+        );
         const items = dto.items.map((item) =>
           manager.getRepository(ShoppingListItem).create({
             shoppingListId: saved.id,
@@ -72,7 +78,9 @@ export class ShoppingListService {
   }
 
   findAll(): Promise<ShoppingList[]> {
-    return this.shoppingListRepo.find({ order: { updatedAt: 'DESC', id: 'DESC' } });
+    return this.shoppingListRepo.find({
+      order: { updatedAt: 'DESC', id: 'DESC' },
+    });
   }
 
   async findOne(id: number): Promise<ShoppingList> {
@@ -95,7 +103,10 @@ export class ShoppingListService {
     }
   }
 
-  async createItem(id: number, dto: CreateShoppingListItemDto): Promise<ShoppingList> {
+  async createItem(
+    id: number,
+    dto: CreateShoppingListItemDto,
+  ): Promise<ShoppingList> {
     await this.findOne(id);
     const product = await this.findProductOrFail(dto.productId);
     const item = this.shoppingListItemRepo.create({
@@ -125,7 +136,7 @@ export class ShoppingListService {
     if (typeof dto.qty === 'number') {
       item.qty = dto.qty;
     }
-    if (Object.prototype.hasOwnProperty.call(dto, 'qtyUnit')) {
+    if (Object.hasOwn(dto, 'qtyUnit')) {
       item.qtyUnit = dto.qtyUnit ?? null;
     }
     if (typeof dto.checked === 'boolean') {
@@ -142,17 +153,30 @@ export class ShoppingListService {
     return this.findOneOrNull(id);
   }
 
-  async checkAll(id: number, dto: CheckAllShoppingListItemsDto): Promise<ShoppingList> {
+  async checkAll(
+    id: number,
+    dto: CheckAllShoppingListItemsDto,
+  ): Promise<ShoppingList> {
     await this.findOne(id);
-    await this.shoppingListItemRepo.update({ shoppingListId: id }, { checked: dto.checked });
+    await this.shoppingListItemRepo.update(
+      { shoppingListId: id },
+      { checked: dto.checked },
+    );
     return this.findOne(id);
   }
 
-  async convertChecked(id: number, dto: ConvertShoppingListItemsDto): Promise<ShoppingList | null> {
+  async convertChecked(
+    id: number,
+    dto: ConvertShoppingListItemsDto,
+  ): Promise<ShoppingList | null> {
     return this.dataSource.transaction(async (manager) => {
-      const shoppingList = await manager.getRepository(ShoppingList).findOne({ where: { id } });
+      const shoppingList = await manager
+        .getRepository(ShoppingList)
+        .findOne({ where: { id } });
       if (!shoppingList) {
-        throw new NotFoundException('ShoppingList with id ' + id + ' not found');
+        throw new NotFoundException(
+          'ShoppingList with id ' + id + ' not found',
+        );
       }
 
       const items = await manager.getRepository(ShoppingListItem).find({
@@ -161,7 +185,9 @@ export class ShoppingListService {
         order: { id: 'ASC' },
       });
       if (!items.length) {
-        throw new BadRequestException('No checked shopping-list items to convert');
+        throw new BadRequestException(
+          'No checked shopping-list items to convert',
+        );
       }
 
       await this.inventoryService.addProducts(dto.inventoryId, {
@@ -178,7 +204,9 @@ export class ShoppingListService {
         id: items.map((item) => item.id) as any,
       });
 
-      const remaining = await manager.getRepository(ShoppingListItem).count({ where: { shoppingListId: id } });
+      const remaining = await manager
+        .getRepository(ShoppingListItem)
+        .count({ where: { shoppingListId: id } });
       if (remaining === 0) {
         await manager.getRepository(ShoppingList).delete(id);
         return null;
@@ -189,18 +217,26 @@ export class ShoppingListService {
   }
 
   async findAllTemplates(): Promise<ShoppingListTemplate[]> {
-    return this.shoppingListTemplateRepo.find({ order: { updatedAt: 'DESC', id: 'DESC' } });
+    return this.shoppingListTemplateRepo.find({
+      order: { updatedAt: 'DESC', id: 'DESC' },
+    });
   }
 
   async findOneTemplate(id: number): Promise<ShoppingListTemplate> {
-    const template = await this.shoppingListTemplateRepo.findOne({ where: { id } });
+    const template = await this.shoppingListTemplateRepo.findOne({
+      where: { id },
+    });
     if (!template) {
-      throw new NotFoundException('ShoppingListTemplate with id ' + id + ' not found');
+      throw new NotFoundException(
+        'ShoppingListTemplate with id ' + id + ' not found',
+      );
     }
     return template;
   }
 
-  async createTemplate(dto: CreateShoppingListTemplateDto): Promise<ShoppingListTemplate> {
+  async createTemplate(
+    dto: CreateShoppingListTemplateDto,
+  ): Promise<ShoppingListTemplate> {
     const template = this.shoppingListTemplateRepo.create({
       name: dto.name.trim(),
       items: [],
@@ -208,7 +244,10 @@ export class ShoppingListService {
     return this.shoppingListTemplateRepo.save(template);
   }
 
-  async updateTemplate(id: number, dto: UpdateShoppingListTemplateDto): Promise<ShoppingListTemplate> {
+  async updateTemplate(
+    id: number,
+    dto: UpdateShoppingListTemplateDto,
+  ): Promise<ShoppingListTemplate> {
     const template = await this.findOneTemplate(id);
     if (typeof dto.name === 'string') {
       template.name = dto.name.trim();
@@ -220,14 +259,21 @@ export class ShoppingListService {
   async removeTemplate(id: number): Promise<void> {
     const result = await this.shoppingListTemplateRepo.delete(id);
     if (!result.affected) {
-      throw new NotFoundException('ShoppingListTemplate with id ' + id + ' not found');
+      throw new NotFoundException(
+        'ShoppingListTemplate with id ' + id + ' not found',
+      );
     }
   }
 
-  async saveTemplate(id: number, dto: CreateShoppingListTemplateDto): Promise<ShoppingListTemplate> {
+  async saveTemplate(
+    id: number,
+    dto: CreateShoppingListTemplateDto,
+  ): Promise<ShoppingListTemplate> {
     const shoppingList = await this.findOne(id);
     if (!shoppingList.items.length) {
-      throw new BadRequestException('Cannot save an empty shopping list as template');
+      throw new BadRequestException(
+        'Cannot save an empty shopping list as template',
+      );
     }
     const template = this.shoppingListTemplateRepo.create({
       name: dto.name.trim(),
@@ -248,15 +294,21 @@ export class ShoppingListService {
     dto: CreateShoppingListFromTemplateDto,
   ): Promise<ShoppingList> {
     return this.dataSource.transaction(async (manager) => {
-      const template = await manager.getRepository(ShoppingListTemplate).findOne({ where: { id } });
+      const template = await manager
+        .getRepository(ShoppingListTemplate)
+        .findOne({ where: { id } });
       if (!template) {
-        throw new NotFoundException('ShoppingListTemplate with id ' + id + ' not found');
+        throw new NotFoundException(
+          'ShoppingListTemplate with id ' + id + ' not found',
+        );
       }
 
       const shoppingList = manager.getRepository(ShoppingList).create({
         name: dto.name?.trim() || template.name,
       });
-      const saved = await manager.getRepository(ShoppingList).save(shoppingList);
+      const saved = await manager
+        .getRepository(ShoppingList)
+        .save(shoppingList);
       if (template.items.length) {
         const items = template.items.map((item) =>
           manager.getRepository(ShoppingListItem).create({
@@ -278,7 +330,9 @@ export class ShoppingListService {
     id: number,
     manager?: DataSource['manager'],
   ): Promise<ShoppingList> {
-    const repo = manager ? manager.getRepository(ShoppingList) : this.shoppingListRepo;
+    const repo = manager
+      ? manager.getRepository(ShoppingList)
+      : this.shoppingListRepo;
     const shoppingList = await repo.findOne({ where: { id } });
     if (!shoppingList) {
       throw new NotFoundException('ShoppingList with id ' + id + ' not found');
@@ -290,34 +344,50 @@ export class ShoppingListService {
     return this.shoppingListRepo.findOne({ where: { id } });
   }
 
-  private async findItemOrFail(id: number, itemId: number): Promise<ShoppingListItem> {
+  private async findItemOrFail(
+    id: number,
+    itemId: number,
+  ): Promise<ShoppingListItem> {
     const item = await this.shoppingListItemRepo.findOne({
       where: { id: itemId, shoppingListId: id },
     });
     if (!item) {
-      throw new NotFoundException('ShoppingListItem with id ' + itemId + ' not found for shopping list ' + id);
+      throw new NotFoundException(
+        'ShoppingListItem with id ' +
+          itemId +
+          ' not found for shopping list ' +
+          id,
+      );
     }
     return item;
   }
 
   private async findProductOrFail(productId: number): Promise<Product> {
-    const product = await this.productRepo.findOne({ where: { id: productId } });
+    const product = await this.productRepo.findOne({
+      where: { id: productId },
+    });
     if (!product) {
-      throw new NotFoundException('Product with id ' + productId + ' not found');
+      throw new NotFoundException(
+        'Product with id ' + productId + ' not found',
+      );
     }
     return product;
   }
 
-  private async getProductsByIdsOrFail(productIds: number[]): Promise<Product[]> {
+  private async getProductsByIdsOrFail(
+    productIds: number[],
+  ): Promise<Product[]> {
     const ids = Array.from(new Set(productIds));
     if (!ids.length) {
       return [];
     }
-    const products = await this.productRepo.findByIds(ids);
+    const products = await this.productRepo.findBy({ id: In(ids) });
     if (products.length !== ids.length) {
       const found = new Set(products.map((item) => item.id));
       const missing = ids.filter((item) => !found.has(item));
-      throw new NotFoundException('Product(s) with id(s) ' + missing.join(', ') + ' not found');
+      throw new NotFoundException(
+        'Product(s) with id(s) ' + missing.join(', ') + ' not found',
+      );
     }
     return products;
   }

@@ -168,7 +168,6 @@ export class StatisticsService {
       expenseByDate.set(dateLocal, current);
     });
 
-
     externalEntries.forEach((entry) => {
       const dateLocal = DateTime.fromJSDate(entry.occurredAt, { zone: 'utc' })
         .setZone(zone)
@@ -179,7 +178,8 @@ export class StatisticsService {
         incompletePurchaseCount: 0,
         events: [],
       };
-      const isPaid = entry.paymentStatus === ExternalMealEntryPaymentStatus.PAID;
+      const isPaid =
+        entry.paymentStatus === ExternalMealEntryPaymentStatus.PAID;
       const expenseAmount = isPaid ? entry.priceAmount : 0;
       current.purchaseCount += 1;
       if (expenseAmount != null && isPaid) {
@@ -199,11 +199,9 @@ export class StatisticsService {
         priceSnapshot: isPaid ? entry.priceAmount : null,
         priceUnitSnapshot: null,
         expenseAmount,
-        pricingStatus: isPaid
-          ? InventoryPurchasePricingStatus.COMPLETE
-          : entry.paymentStatus === ExternalMealEntryPaymentStatus.FREE
-            ? InventoryPurchasePricingStatus.FREE
-            : InventoryPurchasePricingStatus.EXCLUDED,
+        pricingStatus: this.resolveExternalMealPricingStatus(
+          entry.paymentStatus,
+        ),
         excludedFromStats:
           entry.paymentStatus === ExternalMealEntryPaymentStatus.REFUNDED,
         exclusionReason:
@@ -263,7 +261,8 @@ export class StatisticsService {
           deltaToTargets: inputDay.totalsMacros?.deltaToTargets ?? null,
           incompleteNutritionKeys:
             inputDay.totalsMacros?.incompleteNutritionKeys ?? [],
-          itemCount: inputDay.items.length + (inputDay.externalEntries?.length ?? 0),
+          itemCount:
+            inputDay.items.length + (inputDay.externalEntries?.length ?? 0),
           externalEntryCount: inputDay.externalEntries?.length ?? 0,
         },
       });
@@ -376,13 +375,10 @@ export class StatisticsService {
     event.exclusionReason = dto.excludedFromStats
       ? (dto.exclusionReason ?? null)
       : null;
-    event.pricingStatus = dto.excludedFromStats
-      ? InventoryPurchasePricingStatus.EXCLUDED
-      : event.expenseAmount === 0
-        ? InventoryPurchasePricingStatus.FREE
-        : event.expenseAmount == null
-          ? InventoryPurchasePricingStatus.INCOMPLETE
-          : InventoryPurchasePricingStatus.COMPLETE;
+    event.pricingStatus = this.resolvePurchaseEventPricingStatus(
+      dto.excludedFromStats,
+      event.expenseAmount,
+    );
 
     await this.purchaseEventRepo.save(event);
     return this.getTimeline(fromDateLocal, toDateLocal, timezone);
@@ -482,6 +478,34 @@ export class StatisticsService {
     };
   }
 
+  private resolveExternalMealPricingStatus(
+    paymentStatus: ExternalMealEntryPaymentStatus,
+  ): InventoryPurchasePricingStatus {
+    if (paymentStatus === ExternalMealEntryPaymentStatus.PAID) {
+      return InventoryPurchasePricingStatus.COMPLETE;
+    }
+    if (paymentStatus === ExternalMealEntryPaymentStatus.FREE) {
+      return InventoryPurchasePricingStatus.FREE;
+    }
+    return InventoryPurchasePricingStatus.EXCLUDED;
+  }
+
+  private resolvePurchaseEventPricingStatus(
+    excludedFromStats: boolean,
+    expenseAmount: number | null,
+  ): InventoryPurchasePricingStatus {
+    if (excludedFromStats) {
+      return InventoryPurchasePricingStatus.EXCLUDED;
+    }
+    if (expenseAmount == null) {
+      return InventoryPurchasePricingStatus.INCOMPLETE;
+    }
+    if (expenseAmount === 0) {
+      return InventoryPurchasePricingStatus.FREE;
+    }
+    return InventoryPurchasePricingStatus.COMPLETE;
+  }
+
   private buildPriceChanges(
     baseline: ProductPricePoint | null,
     changes: ProductPricePoint[],
@@ -489,16 +513,19 @@ export class StatisticsService {
     let previous = baseline;
 
     return changes.map((change) => {
+      const previousPrice = previous?.price;
+      const previousPriceUnit = previous?.priceUnit;
+      const hasSamePriceUnit =
+        previousPriceUnit !== undefined &&
+        previousPriceUnit === change.priceUnit;
       const absoluteDelta =
-        previous && previous.priceUnit === change.priceUnit
-          ? Math.round((change.price - previous.price) * 100) / 100
+        hasSamePriceUnit && previousPrice !== undefined
+          ? Math.round((change.price - previousPrice) * 100) / 100
           : null;
       const relativeDeltaPct =
-        previous &&
-        previous.priceUnit === change.priceUnit &&
-        previous.price !== 0
+        hasSamePriceUnit && previousPrice !== undefined && previousPrice !== 0
           ? Math.round(
-              ((change.price - previous.price) / previous.price) * 10000,
+              ((change.price - previousPrice) / previousPrice) * 10000,
             ) / 100
           : null;
       const payload = {
@@ -523,7 +550,7 @@ export class StatisticsService {
     const units = new Set(points.map((point) => point.priceUnit));
     const isConsistent = units.size <= 1;
     const firstPoint = points[0] ?? null;
-    const lastPoint = changes[changes.length - 1] ?? baseline;
+    const lastPoint = changes.at(-1) ?? baseline;
     const unit = isConsistent
       ? (firstPoint?.priceUnit ?? currentPriceUnit ?? null)
       : null;

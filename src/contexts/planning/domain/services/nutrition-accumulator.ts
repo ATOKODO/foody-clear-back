@@ -38,15 +38,35 @@ const NUTRITION_RESPONSE_KEY_ORDER = [
   'salt',
 ];
 
-const MASS_NUTRITION_KEYS = new Set<NutritionKey>([
-  NutritionKey.FAT,
-  NutritionKey.SATURATED_FAT,
-  NutritionKey.CARBOHYDRATE,
-  NutritionKey.SUGARS,
-  NutritionKey.PROTEIN,
-  NutritionKey.FIBER,
-  NutritionKey.SALT,
-]);
+const MASS_NUTRITION_FACTORS: Partial<Record<NutritionUnit, number>> = {
+  [NutritionUnit.G]: 1,
+  [NutritionUnit.MG]: 1 / 1000,
+};
+
+const NUTRITION_CONVERSION_FACTORS: Partial<
+  Record<NutritionKey, Partial<Record<NutritionUnit, number>>>
+> = {
+  [NutritionKey.ENERGY_KCAL]: {
+    [NutritionUnit.KCAL]: 1,
+    [NutritionUnit.KJ]: 1 / 4.184,
+  },
+  [NutritionKey.ENERGY_KJ]: {
+    [NutritionUnit.KJ]: 1,
+    [NutritionUnit.KCAL]: 4.184,
+  },
+  [NutritionKey.FAT]: MASS_NUTRITION_FACTORS,
+  [NutritionKey.SATURATED_FAT]: MASS_NUTRITION_FACTORS,
+  [NutritionKey.CARBOHYDRATE]: MASS_NUTRITION_FACTORS,
+  [NutritionKey.SUGARS]: MASS_NUTRITION_FACTORS,
+  [NutritionKey.PROTEIN]: MASS_NUTRITION_FACTORS,
+  [NutritionKey.FIBER]: MASS_NUTRITION_FACTORS,
+  [NutritionKey.SALT]: MASS_NUTRITION_FACTORS,
+};
+
+const NUTRITION_REFERENCE_DIVISORS: Record<NutritionReference, number> = {
+  [NutritionReference.PER_100G]: 100,
+  [NutritionReference.PER_100ML]: 100,
+};
 
 export class NutritionAccumulator {
   computeItemNutritionValue(
@@ -77,7 +97,9 @@ export class NutritionAccumulator {
     return this.roundNutritionTotals(totals);
   }
 
-  extractNutritionTotals(values: NutritionValueLike[] | null | undefined): NutritionTotals {
+  extractNutritionTotals(
+    values: NutritionValueLike[] | null | undefined,
+  ): NutritionTotals {
     const totals: NutritionTotals = {};
 
     (values ?? []).forEach((value) => {
@@ -157,7 +179,9 @@ export class NutritionAccumulator {
     }
 
     const deltas: NutritionTotalsOrStatus = {};
-    const orderedTargetKeys = this.sortNutritionResponseKeys(Object.keys(targets));
+    const orderedTargetKeys = this.sortNutritionResponseKeys(
+      Object.keys(targets),
+    );
 
     orderedTargetKeys.forEach((key) => {
       const current = totals[key];
@@ -187,7 +211,9 @@ export class NutritionAccumulator {
       NUTRITION_KEY_TO_RESPONSE_KEY[nutritionKey] ??
       nutritionKey
         .toLowerCase()
-        .replace(/_([a-z0-9])/g, (_, character: string) => character.toUpperCase())
+        .replace(/_([a-z0-9])/g, (_, character: string) =>
+          character.toUpperCase(),
+        )
     );
   }
 
@@ -196,47 +222,12 @@ export class NutritionAccumulator {
     unit: NutritionUnit | null | undefined,
     nutritionKey: NutritionKey | null | undefined,
   ): number | null {
-    if (!nutritionKey || !unit) {
+    if (nutritionKey == null || unit == null) {
       return null;
     }
 
-    if (MASS_NUTRITION_KEYS.has(nutritionKey)) {
-      if (unit === NutritionUnit.G) {
-        return amount;
-      }
-
-      if (unit === NutritionUnit.MG) {
-        return amount / 1000;
-      }
-
-      return null;
-    }
-
-    if (nutritionKey === NutritionKey.ENERGY_KCAL) {
-      if (unit === NutritionUnit.KCAL) {
-        return amount;
-      }
-
-      if (unit === NutritionUnit.KJ) {
-        return amount / 4.184;
-      }
-
-      return null;
-    }
-
-    if (nutritionKey === NutritionKey.ENERGY_KJ) {
-      if (unit === NutritionUnit.KJ) {
-        return amount;
-      }
-
-      if (unit === NutritionUnit.KCAL) {
-        return amount * 4.184;
-      }
-
-      return null;
-    }
-
-    return null;
+    const factor = NUTRITION_CONVERSION_FACTORS[nutritionKey]?.[unit];
+    return factor == null ? null : amount * factor;
   }
 
   private computeScaledAmount(value: NutritionValueLike, qty: number): number {
@@ -244,14 +235,7 @@ export class NutritionAccumulator {
   }
 
   private getReferenceDivisor(reference: NutritionReference): number {
-    if (
-      reference === NutritionReference.PER_100G ||
-      reference === NutritionReference.PER_100ML
-    ) {
-      return 100;
-    }
-
-    return 100;
+    return NUTRITION_REFERENCE_DIVISORS[reference];
   }
 
   private sortNutritionResponseKeys(keys: Iterable<string>): string[] {
@@ -272,10 +256,13 @@ export class NutritionAccumulator {
   }
 
   private roundNutritionTotals(totals: NutritionTotals): NutritionTotals {
-    return Object.entries(totals).reduce<NutritionTotals>((acc, [key, value]) => {
-      acc[key] = this.roundNumber(value);
-      return acc;
-    }, {});
+    return Object.entries(totals).reduce<NutritionTotals>(
+      (acc, [key, value]) => {
+        acc[key] = this.roundNumber(value);
+        return acc;
+      },
+      {},
+    );
   }
 
   private roundNumber(value: number): number {

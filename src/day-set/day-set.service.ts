@@ -57,7 +57,7 @@ export class DaySetService {
     if (slotIds) {
       daySet.slots = await this.getSlotsByIdsOrFail(slotIds);
     }
-    if (Object.prototype.hasOwnProperty.call(updateDaySetDto, 'templateId')) {
+    if (Object.hasOwn(updateDaySetDto, 'templateId')) {
       daySet.template =
         typeof templateId === 'number'
           ? await this.getTemplateByIdOrFail(templateId)

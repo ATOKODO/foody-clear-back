@@ -9,6 +9,46 @@ import { InputDayService } from './input-day.service';
 import { TypeOrmPlanningReadModel } from 'src/contexts/planning/infrastructure/read-models/typeorm-planning-read-model';
 import { TypeOrmTransactionContext } from 'src/shared/infrastructure/typeorm/typeorm-transaction-context';
 
+function createAssignmentQueryBuilder(assignment: unknown) {
+  return {
+    leftJoinAndSelect: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    orderBy: jest.fn().mockReturnThis(),
+    addOrderBy: jest.fn().mockReturnThis(),
+    getOne: jest.fn().mockResolvedValue(assignment),
+  };
+}
+
+function createItemsQueryBuilder(items: unknown[] = []) {
+  return {
+    leftJoinAndSelect: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    orderBy: jest.fn().mockReturnThis(),
+    getMany: jest.fn().mockResolvedValue(items),
+  };
+}
+
+function createInputDayQueryBuilder(items: unknown[] = []) {
+  return {
+    leftJoinAndSelect: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    orderBy: jest.fn().mockReturnThis(),
+    addOrderBy: jest.fn().mockReturnThis(),
+    getMany: jest.fn().mockResolvedValue(items),
+  };
+}
+
+function nutritionValue(nutritionKey: NutritionKey, amount: number) {
+  return {
+    nutritionKey,
+    amount,
+    unit: NutritionUnit.G,
+    reference: NutritionReference.PER_100G,
+  };
+}
+
 describe('InputDayService', () => {
   let service: InputDayService;
 
@@ -574,17 +614,21 @@ describe('InputDayService', () => {
         consumeBest,
       },
     });
-    jest.spyOn((service as any).planningReadModel, 'getDayContext').mockResolvedValue({
-      inputDay: null,
-      assignment: null,
-      daySet: null,
-      dayIndex: null,
-      slots: [],
-      cycleTargets: null,
-      template: null,
-      templateSource: 'none',
-    });
-    jest.spyOn(service as any, 'findItemOrFail').mockResolvedValue({ id: 44, inventoryId: 5 });
+    jest
+      .spyOn((service as any).planningReadModel, 'getDayContext')
+      .mockResolvedValue({
+        inputDay: null,
+        assignment: null,
+        daySet: null,
+        dayIndex: null,
+        slots: [],
+        cycleTargets: null,
+        template: null,
+        templateSource: 'none',
+      });
+    jest
+      .spyOn(service as any, 'findItemOrFail')
+      .mockResolvedValue({ id: 44, inventoryId: 5 });
 
     const created = await service.createItem('2026-02-16', {
       productId: 10,
@@ -676,16 +720,18 @@ describe('InputDayService', () => {
         consumeBest,
       },
     });
-    jest.spyOn((service as any).planningReadModel, 'getDayContext').mockResolvedValue({
-      inputDay: item.inputDay,
-      assignment: null,
-      daySet: null,
-      dayIndex: null,
-      slots: [],
-      cycleTargets: null,
-      template: null,
-      templateSource: 'none',
-    });
+    jest
+      .spyOn((service as any).planningReadModel, 'getDayContext')
+      .mockResolvedValue({
+        inputDay: item.inputDay,
+        assignment: null,
+        daySet: null,
+        dayIndex: null,
+        slots: [],
+        cycleTargets: null,
+        template: null,
+        templateSource: 'none',
+      });
 
     const updated = await service.updateItem('2026-02-16', 44, {
       inventoryIds: [4, 5],
@@ -712,37 +758,6 @@ describe('InputDayService', () => {
     expect(updated.inventoryId).toBe(4);
   });
 
-  function createAssignmentQueryBuilder(assignment: unknown) {
-    return {
-      leftJoinAndSelect: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      andWhere: jest.fn().mockReturnThis(),
-      orderBy: jest.fn().mockReturnThis(),
-      addOrderBy: jest.fn().mockReturnThis(),
-      getOne: jest.fn().mockResolvedValue(assignment),
-    };
-  }
-
-  function createItemsQueryBuilder(items: unknown[] = []) {
-    return {
-      leftJoinAndSelect: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      orderBy: jest.fn().mockReturnThis(),
-      getMany: jest.fn().mockResolvedValue(items),
-    };
-  }
-
-  function createInputDayQueryBuilder(items: unknown[] = []) {
-    return {
-      leftJoinAndSelect: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      andWhere: jest.fn().mockReturnThis(),
-      orderBy: jest.fn().mockReturnThis(),
-      addOrderBy: jest.fn().mockReturnThis(),
-      getMany: jest.fn().mockResolvedValue(items),
-    };
-  }
-
   function createService(
     overrides: {
       clock?: { now: jest.Mock };
@@ -751,6 +766,7 @@ describe('InputDayService', () => {
       inventoryStockPort?: Record<string, unknown>;
       inputDayRepo?: Record<string, unknown>;
       inputDayItemRepo?: Record<string, unknown>;
+      externalEntryRepo?: Record<string, unknown>;
       assignmentRepo?: Record<string, unknown>;
       inventoryRepo?: Record<string, unknown>;
       inventoryProductRepo?: Record<string, unknown>;
@@ -764,34 +780,47 @@ describe('InputDayService', () => {
       consume: jest.fn(),
       consumeBest: jest.fn(),
       restore: jest.fn(),
-      ...(overrides.inventoryStockPort ?? {}),
+      ...overrides.inventoryStockPort,
     };
     const planningReadModel = new TypeOrmPlanningReadModel(
       {
         findOne: jest.fn().mockResolvedValue(null),
-        ...(overrides.inputDayRepo ?? {}),
+        ...overrides.inputDayRepo,
       } as never,
       {
         createQueryBuilder: jest
           .fn()
           .mockReturnValue(createInputDayQueryBuilder()),
-        ...(overrides.inputDayItemRepo ?? {}),
+        ...overrides.inputDayItemRepo,
+      } as never,
+      {
+        createQueryBuilder: jest
+          .fn()
+          .mockReturnValue(createItemsQueryBuilder()),
+        ...overrides.externalEntryRepo,
       } as never,
       {
         createQueryBuilder: jest
           .fn()
           .mockReturnValue(createAssignmentQueryBuilder(null)),
-        ...(overrides.assignmentRepo ?? {}),
+        ...overrides.assignmentRepo,
       } as never,
       {
         findOne: jest.fn().mockResolvedValue(null),
-        ...(overrides.templateRepo ?? {}),
+        ...overrides.templateRepo,
       } as never,
       inventoryStockPort as never,
+      {
+        resolveTemplateItemRequirements: jest.fn(),
+        buildResolvedProductPayload: jest.fn(),
+        buildAggregateAvailability: jest.fn(),
+        findDishEntityOrFail: jest.fn(),
+        findMealEntityOrFail: jest.fn(),
+      } as never,
     );
 
     return new InputDayService(
-      (overrides.clock ?? { now: jest.fn(() => new Date()) }) as never,
+      overrides.clock ?? { now: jest.fn(() => new Date()) },
       (overrides.unitOfWork ?? {
         execute: jest.fn(async (work: (context: unknown) => unknown) =>
           work({ manager: {} }),
@@ -800,51 +829,55 @@ describe('InputDayService', () => {
       (overrides.catalogProductPort ?? {
         findById: jest.fn(),
       }) as never,
-      inventoryStockPort as never,
-      planningReadModel as never,
+      inventoryStockPort,
+      planningReadModel,
       {
         findOne: jest.fn().mockResolvedValue(null),
         save: jest.fn(),
         create: jest.fn(),
-        ...(overrides.inputDayRepo ?? {}),
+        ...overrides.inputDayRepo,
       } as never,
       {
         createQueryBuilder: jest
           .fn()
           .mockReturnValue(createInputDayQueryBuilder()),
-        ...(overrides.inputDayItemRepo ?? {}),
+        ...overrides.inputDayItemRepo,
+      } as never,
+      {
+        createQueryBuilder: jest
+          .fn()
+          .mockReturnValue(createItemsQueryBuilder()),
+        ...overrides.externalEntryRepo,
       } as never,
       {
         createQueryBuilder: jest
           .fn()
           .mockReturnValue(createAssignmentQueryBuilder(null)),
-        ...(overrides.assignmentRepo ?? {}),
+        ...overrides.assignmentRepo,
       } as never,
       {
         find: jest.fn().mockResolvedValue([]),
-        ...(overrides.inventoryRepo ?? {}),
+        ...overrides.inventoryRepo,
       } as never,
       {
         find: jest.fn().mockResolvedValue([]),
-        ...(overrides.inventoryProductRepo ?? {}),
+        ...overrides.inventoryProductRepo,
       } as never,
       {
         findOne: jest.fn().mockResolvedValue(null),
-        ...(overrides.templateRepo ?? {}),
+        ...overrides.templateRepo,
       } as never,
       {
         findOne: jest.fn().mockResolvedValue(null),
-        ...(overrides.templateItemRepo ?? {}),
+        ...overrides.templateItemRepo,
+      } as never,
+      {
+        resolveTemplateItemRequirements: jest.fn(),
+        buildResolvedProductPayload: jest.fn(),
+        buildAggregateAvailability: jest.fn(),
+        findDishEntityOrFail: jest.fn(),
+        findMealEntityOrFail: jest.fn(),
       } as never,
     );
-  }
-
-  function nutritionValue(nutritionKey: NutritionKey, amount: number) {
-    return {
-      nutritionKey,
-      amount,
-      unit: NutritionUnit.G,
-      reference: NutritionReference.PER_100G,
-    };
   }
 });

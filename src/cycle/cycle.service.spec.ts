@@ -13,6 +13,32 @@ import {
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
 import { Template } from 'src/template/entities/template.entity';
 
+function createCycle(overrides: Partial<Cycle> = {}): Cycle {
+  return {
+    id: overrides.id ?? 1,
+    title: overrides.title ?? 'Cycle',
+    color: overrides.color ?? CycleColor.BLUE,
+    durationDays: overrides.durationDays ?? 7,
+    durationCount: overrides.durationCount ?? 1,
+    durationType: overrides.durationType ?? CycleDurationType.SEMAINE,
+    daySetOrder: overrides.daySetOrder ?? [0, 0, 0, 0, 0, 0, 0],
+    daySets: overrides.daySets ?? [],
+    nutritionValues: overrides.nutritionValues ?? [],
+    assignments: overrides.assignments ?? [],
+  } as Cycle;
+}
+
+function createAssignment(
+  overrides: Partial<CycleAssignment> & { cycle: Cycle },
+): CycleAssignment {
+  return {
+    id: overrides.id ?? 1,
+    cycle: overrides.cycle,
+    startDateLocal: overrides.startDateLocal ?? '2026-03-01',
+    endDateLocal: overrides.endDateLocal ?? '2026-03-07',
+  };
+}
+
 describe('CycleService', () => {
   let service: CycleService;
   let cycleRepo: {
@@ -288,7 +314,7 @@ describe('CycleService', () => {
       durationType: CycleDurationType.JOUR,
       daySetOrder: [2, 4, 0, 0, 0],
       daySets: orderedDaySets,
-    } as Cycle);
+    });
 
     const result = await service.create({
       title: 'Compat legacy',
@@ -340,7 +366,7 @@ describe('CycleService', () => {
       daySets: [{ id: 4, title: 'Jour 4' }],
       nutritionValues: [],
       assignments: [],
-    } as unknown as Cycle);
+    });
 
     await expect(
       service.update(12, {
@@ -564,31 +590,5 @@ describe('CycleService', () => {
       setLock: jest.fn().mockReturnThis(),
       getMany: jest.fn().mockResolvedValue(assignments),
     };
-  }
-
-  function createCycle(overrides: Partial<Cycle> = {}): Cycle {
-    return {
-      id: overrides.id ?? 1,
-      title: overrides.title ?? 'Cycle',
-      color: overrides.color ?? CycleColor.BLUE,
-      durationDays: overrides.durationDays ?? 7,
-      durationCount: overrides.durationCount ?? 1,
-      durationType: overrides.durationType ?? CycleDurationType.SEMAINE,
-      daySetOrder: overrides.daySetOrder ?? [0, 0, 0, 0, 0, 0, 0],
-      daySets: overrides.daySets ?? [],
-      nutritionValues: overrides.nutritionValues ?? [],
-      assignments: overrides.assignments ?? [],
-    } as Cycle;
-  }
-
-  function createAssignment(
-    overrides: Partial<CycleAssignment> & { cycle: Cycle },
-  ): CycleAssignment {
-    return {
-      id: overrides.id ?? 1,
-      cycle: overrides.cycle,
-      startDateLocal: overrides.startDateLocal ?? '2026-03-01',
-      endDateLocal: overrides.endDateLocal ?? '2026-03-07',
-    } as CycleAssignment;
   }
 });

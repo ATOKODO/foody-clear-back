@@ -210,51 +210,17 @@ export class InventoryService {
       for (const productId of allProductIds) {
         const current = currentByProductId.get(productId) ?? null;
         const desired = desiredByProductId.get(productId) ?? null;
-        const currentNormalized = current?.qtyOnHandNormalized ?? 0;
-        const currentUnits = current?.qtyOnHandInUnits ?? 0;
-        const nextNormalized = desired?.qtyNormalized ?? 0;
-        const nextUnits = desired?.qtyOnHandInUnits ?? 0;
-        const deltaNormalized = clampNearZero(
-          nextNormalized - currentNormalized,
+        await this.reconcileProduct(
+          manager,
+          inventory,
+          id,
+          productId,
+          current,
+          desired,
+          toSave,
+          toDeleteIds,
+          occurredAt,
         );
-        const deltaUnits = clampNearZero(nextUnits - currentUnits);
-
-        if (desired) {
-          const row =
-            current ??
-            manager.getRepository(InventoryProduct).create({
-              inventoryId: id,
-              productId,
-            });
-          row.qtyOnHandNormalized = nextNormalized;
-          row.qtyOnHandInUnits = nextUnits;
-          row.product = desired.product;
-          if (isNearZero(nextNormalized)) {
-            if (current) {
-              toDeleteIds.push(productId);
-            }
-          } else {
-            toSave.push(row);
-          }
-        } else if (current) {
-          toDeleteIds.push(productId);
-        }
-
-        if (deltaNormalized > 0 && desired) {
-          await this.recordPurchaseEvent(
-            manager,
-            inventory,
-            desired.product,
-            {
-              qty: deltaUnits,
-              qtyUnit: ProductQuantityInputUnit.UNIT,
-              qtyNormalized: deltaNormalized,
-              qtyOnHandInUnits: deltaUnits,
-              purchaseAccountingMode: PurchaseAccountingMode.PAID,
-            },
-            occurredAt,
-          );
-        }
       }
 
       if (toSave.length) {
@@ -270,6 +236,110 @@ export class InventoryService {
 
       return this.findOneInternal(id, manager);
     });
+  }
+
+  private async reconcileProduct(
+    manager: EntityManager,
+    inventory: Inventory,
+    inventoryId: number,
+    productId: number,
+    current: InventoryProduct | null,
+    desired: ResolvedStockAdjustment | null,
+    toSave: InventoryProduct[],
+    toDeleteIds: number[],
+    occurredAt: Date,
+  ): Promise<void> {
+    const currentNormalized = current?.qtyOnHandNormalized ?? 0;
+    const currentUnits = current?.qtyOnHandInUnits ?? 0;
+    const nextNormalized = desired?.qtyNormalized ?? 0;
+    const nextUnits = desired?.qtyOnHandInUnits ?? 0;
+    const deltaNormalized = clampNearZero(nextNormalized - currentNormalized);
+    const deltaUnits = clampNearZero(nextUnits - currentUnits);
+
+    this.queueReconciledRow(
+      manager,
+      inventoryId,
+      productId,
+      current,
+      desired,
+      nextNormalized,
+      nextUnits,
+      toSave,
+      toDeleteIds,
+    );
+    await this.recordPositiveReconciliationPurchase(
+      manager,
+      inventory,
+      desired,
+      deltaNormalized,
+      deltaUnits,
+      occurredAt,
+    );
+  }
+
+  private queueReconciledRow(
+    manager: EntityManager,
+    inventoryId: number,
+    productId: number,
+    current: InventoryProduct | null,
+    desired: ResolvedStockAdjustment | null,
+    nextNormalized: number,
+    nextUnits: number,
+    toSave: InventoryProduct[],
+    toDeleteIds: number[],
+  ): void {
+    if (desired == null) {
+      if (current) {
+        toDeleteIds.push(productId);
+      }
+      return;
+    }
+
+    const row =
+      current ??
+      manager.getRepository(InventoryProduct).create({
+        inventoryId,
+        productId,
+      });
+    row.qtyOnHandNormalized = nextNormalized;
+    row.qtyOnHandInUnits = nextUnits;
+    row.product = desired.product;
+
+    if (isNearZero(nextNormalized)) {
+      if (current) {
+        toDeleteIds.push(productId);
+      }
+      return;
+    }
+
+    toSave.push(row);
+  }
+
+  private async recordPositiveReconciliationPurchase(
+    manager: EntityManager,
+    inventory: Inventory,
+    desired: ResolvedStockAdjustment | null,
+    deltaNormalized: number,
+    deltaUnits: number,
+    occurredAt: Date,
+  ): Promise<void> {
+    if (desired == null || deltaNormalized <= 0) {
+      return;
+    }
+
+    await this.recordPurchaseEvent(
+      manager,
+      inventory,
+      desired.product,
+      {
+        qty: deltaUnits,
+        qtyUnit: ProductQuantityInputUnit.UNIT,
+        qtyNormalized: deltaNormalized,
+        qtyOnHandInUnits: deltaUnits,
+        purchaseAccountingMode: PurchaseAccountingMode.PAID,
+      },
+      occurredAt,
+    );
   }
 
   async remove(id: number): Promise<void> {

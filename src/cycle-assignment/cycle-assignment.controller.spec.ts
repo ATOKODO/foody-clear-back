@@ -34,7 +34,9 @@ describe('CycleAssignmentController', () => {
       ],
     }).compile();
 
-    controller = module.get<CycleAssignmentController>(CycleAssignmentController);
+    controller = module.get<CycleAssignmentController>(
+      CycleAssignmentController,
+    );
   });
 
   it('should be defined', () => {
@@ -42,7 +44,7 @@ describe('CycleAssignmentController', () => {
   });
 
   it('calls findAll when no query range is provided', () => {
-    controller.findAll(undefined, undefined);
+    controller.findAll();
     expect(cycleAssignmentService.findAll).toHaveBeenCalled();
     expect(cycleAssignmentService.getAssignmentsInRange).not.toHaveBeenCalled();
   });
@@ -57,7 +59,9 @@ describe('CycleAssignmentController', () => {
   });
 
   it('throws when only one of from/to is provided', () => {
-    expect(() => controller.findAll('2026-02-01', undefined)).toThrow(BadRequestException);
-    expect(() => controller.findAll(undefined, '2026-02-10')).toThrow(BadRequestException);
+    expect(() => controller.findAll('2026-02-01')).toThrow(BadRequestException);
+    expect(() => controller.findAll(undefined, '2026-02-10')).toThrow(
+      BadRequestException,
+    );
   });
 });

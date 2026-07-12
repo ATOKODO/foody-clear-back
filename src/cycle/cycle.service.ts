@@ -664,6 +664,6 @@ export class CycleService {
   }
 
   private hasOwn(value: object, field: string): boolean {
-    return Object.prototype.hasOwnProperty.call(value, field);
+    return Object.hasOwn(value, field);
   }
 }

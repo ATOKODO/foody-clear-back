@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -13,7 +17,10 @@ import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
 import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
 import { PortionUnit } from './enums/portion-unit.enum';
 import { ProductPriceVersion } from './entities/product-price-version.entity';
-import { ProductPricingService } from './product-pricing.service';
+import {
+  ProductPricingService,
+  ResolvedProductPrice,
+} from './product-pricing.service';
 
 const MASS_TO_G_FACTOR: Partial<Record<QuantityUnit, number>> = {
   [QuantityUnit.MG]: 0.001,
@@ -38,7 +45,10 @@ const ALLOWED_UNITS_BY_KEY: Record<NutritionKey, NutritionUnit[]> = {
   [NutritionKey.SALT]: [NutritionUnit.G, NutritionUnit.MG],
 };
 
-function normalizeQuantity(quantityPerUnit: number, quantityUnit: QuantityUnit): number {
+function normalizeQuantity(
+  quantityPerUnit: number,
+  quantityUnit: QuantityUnit,
+): number {
   const massFactor = MASS_TO_G_FACTOR[quantityUnit];
   if (massFactor != null) {
     return quantityPerUnit * massFactor;
@@ -49,7 +59,10 @@ function normalizeQuantity(quantityPerUnit: number, quantityUnit: QuantityUnit):
     return quantityPerUnit * volumeFactor;
   }
 
-  if (quantityUnit === QuantityUnit.UNIT || quantityUnit === QuantityUnit.PACK) {
+  if (
+    quantityUnit === QuantityUnit.UNIT ||
+    quantityUnit === QuantityUnit.PACK
+  ) {
     return quantityPerUnit;
   }
 
@@ -107,9 +120,15 @@ export class ProductService {
         nutritionValuesCreated,
       } = createProductDto;
 
-      this.productPricingService.assertPricePayload(price ?? null, priceUnit ?? null);
+      this.productPricingService.assertPricePayload(
+        price ?? null,
+        priceUnit ?? null,
+      );
 
-      const quantityNormalized = normalizeQuantity(quantityPerUnit, quantityUnit);
+      const quantityNormalized = normalizeQuantity(
+        quantityPerUnit,
+        quantityUnit,
+      );
       const resolvedPortion = this.resolvePortionDefinition(
         quantityNormalized,
         portionCount,
@@ -119,7 +138,10 @@ export class ProductService {
 
       const category = await this.resolveCategory(manager, categoryId);
       const tags = await this.resolveTags(manager, tagIds);
-      const genericProduct = await this.resolveGenericProduct(manager, genericProductId);
+      const genericProduct = await this.resolveGenericProduct(
+        manager,
+        genericProductId,
+      );
       const effectivePriceFrom =
         this.productPricingService.parseOptionalDateTime(
           priceEffectiveFrom ?? null,
@@ -141,8 +163,8 @@ export class ProductService {
         quantityUnit,
         quantityNormalized,
         ...resolvedPortion,
-        price: hasActivePriceAtNow ? price ?? null : null,
-        priceUnit: hasActivePriceAtNow ? priceUnit ?? null : null,
+        price: hasActivePriceAtNow ? (price ?? null) : null,
+        priceUnit: hasActivePriceAtNow ? (priceUnit ?? null) : null,
         url,
         memo,
         ...(category ? { category } : {}),
@@ -161,7 +183,11 @@ export class ProductService {
             effectiveTo: null,
           }),
         );
-        await this.productPricingService.applyCurrentPrice(savedProduct, now, manager);
+        await this.productPricingService.applyCurrentPrice(
+          savedProduct,
+          now,
+          manager,
+        );
       }
 
       if (nutritionValuesCreated?.length) {
@@ -177,7 +203,11 @@ export class ProductService {
       }
 
       await manager.getRepository(Product).save(savedProduct);
-      return this.productPricingService.applyCurrentPrice(savedProduct, now, manager);
+      return this.productPricingService.applyCurrentPrice(
+        savedProduct,
+        now,
+        manager,
+      );
     });
   }
 
@@ -209,134 +239,228 @@ export class ProductService {
       }
 
       const now = new Date();
-      const currentPrice = await this.productPricingService.resolvePriceAt(product, now, manager);
-
-      const {
-        tagIdsToAdd,
-        tagIdsToRemove,
-        clearCategory,
-        categoryId,
-        nutritionValuesUpdated,
-        price,
-        priceUnit,
-        priceEffectiveFrom,
-        ...simpleUpdates
-      } = updateProductDto;
-
-      Object.assign(product, simpleUpdates);
-
-      const quantityWasUpdated =
-        updateProductDto.quantityPerUnit != null || updateProductDto.quantityUnit != null;
-
-      if (product.quantityUnit != null && (product.quantityNormalized == null || quantityWasUpdated)) {
-        product.quantityNormalized = normalizeQuantity(product.quantityPerUnit, product.quantityUnit);
-      }
-
-      const portionWasUpdated =
-        updateProductDto.portionCount != null ||
-        updateProductDto.portionUnit != null ||
-        updateProductDto.portionQuantityNormalized != null;
-      const shouldRecomputeFromCount = quantityWasUpdated && updateProductDto.portionQuantityNormalized == null;
-
-      const resolvedPortion = this.resolvePortionDefinition(
-        product.quantityNormalized,
-        product.portionCount,
-        product.portionUnit,
-        shouldRecomputeFromCount ? null : product.portionQuantityNormalized,
-        {
-          bypassIfUntouched: !portionWasUpdated && !quantityWasUpdated,
-        },
+      const currentPrice = await this.productPricingService.resolvePriceAt(
+        product,
+        now,
+        manager,
       );
-      Object.assign(product, resolvedPortion);
 
-      if (clearCategory) {
-        product.category = null;
-      } else if (categoryId != null) {
-        product.category = await this.resolveCategory(manager, categoryId);
-      }
-
-      if (tagIdsToAdd?.length) {
-        const toAdd = await manager.getRepository(Tag).findBy({ id: In(tagIdsToAdd) });
-        const merged = new Map<number, Tag>();
-        product.tags.forEach((tag) => merged.set(tag.id, tag));
-        toAdd.forEach((tag) => merged.set(tag.id, tag));
-        product.tags = Array.from(merged.values());
-      }
-
-      if (tagIdsToRemove?.length) {
-        product.tags = product.tags.filter((tag) => !tagIdsToRemove.includes(tag.id));
-      }
-
-      if (nutritionValuesUpdated?.length) {
-        const existing = product.nutritionValues ?? [];
-        const byId = new Map(existing.map((nv) => [nv.id, nv]));
-        const toPersist: NutritionValue[] = [];
-
-        for (const incoming of nutritionValuesUpdated) {
-          const { id: nutritionValueId, ...rest } = incoming;
-
-          if (nutritionValueId != null) {
-            const current = byId.get(nutritionValueId);
-            if (!current) {
-              throw new BadRequestException(
-                `NutritionValue #${nutritionValueId} n'appartient pas au produit`,
-              );
-            }
-            this.assertNutritionUnitMatchesKey(
-              rest.nutritionKey ?? current.nutritionKey,
-              rest.unit ?? current.unit,
-            );
-            Object.assign(current, rest);
-            toPersist.push(current);
-          } else {
-            this.assertNutritionUnitMatchesKey(rest.nutritionKey, rest.unit);
-            const created = manager.getRepository(NutritionValue).create({ ...rest, product });
-            existing.push(created);
-            toPersist.push(created);
-          }
-        }
-
-        if (toPersist.length) {
-          await manager.getRepository(NutritionValue).save(toPersist);
-        }
-
-        product.nutritionValues = existing;
-      }
-
-      const hasPriceField = this.hasOwn(updateProductDto, 'price');
-      const hasPriceUnitField = this.hasOwn(updateProductDto, 'priceUnit');
-      if (hasPriceField || hasPriceUnitField) {
-        this.productPricingService.assertPricePayload(price ?? null, priceUnit ?? null);
-
-        if (price == null || priceUnit == null) {
-          if (currentPrice.price != null || currentPrice.priceUnit != null) {
-            throw new BadRequestException('Clearing an existing price is not supported');
-          }
-        } else {
-          const priceChanged =
-            currentPrice.price !== price || currentPrice.priceUnit !== priceUnit;
-
-          if (priceChanged) {
-            const effectiveFrom =
-              this.productPricingService.parseOptionalDateTime(
-                priceEffectiveFrom ?? null,
-                'priceEffectiveFrom',
-              ) ?? now;
-            await this.productPricingService.createScheduledPriceVersion(
-              product,
-              price,
-              priceUnit,
-              effectiveFrom,
-              manager,
-            );
-          }
-        }
-      }
+      this.applySimpleProductUpdates(product, updateProductDto);
+      this.updateProductQuantityAndPortion(product, updateProductDto);
+      await this.updateProductCategory(manager, product, updateProductDto);
+      await this.updateProductTags(manager, product, updateProductDto);
+      await this.updateProductNutritionValues(
+        manager,
+        product,
+        updateProductDto.nutritionValuesUpdated,
+      );
+      await this.updateProductPrice(
+        manager,
+        product,
+        updateProductDto,
+        currentPrice,
+        now,
+      );
 
       await this.productPricingService.applyCurrentPrice(product, now, manager);
       await manager.getRepository(Product).save(product);
-      return this.productPricingService.applyCurrentPrice(product, now, manager);
+      return this.productPricingService.applyCurrentPrice(
+        product,
+        now,
+        manager,
+      );
     });
+  }
+
+  private applySimpleProductUpdates(
+    product: Product,
+    updateProductDto: UpdateProductDto,
+  ): void {
+    const {
+      tagIdsToAdd,
+      tagIdsToRemove,
+      clearCategory,
+      categoryId,
+      nutritionValuesUpdated,
+      price,
+      priceUnit,
+      priceEffectiveFrom,
+      ...simpleUpdates
+    } = updateProductDto;
+
+    Object.assign(product, simpleUpdates);
+  }
+
+  private updateProductQuantityAndPortion(
+    product: Product,
+    updateProductDto: UpdateProductDto,
+  ): void {
+    const quantityWasUpdated =
+      updateProductDto.quantityPerUnit != null ||
+      updateProductDto.quantityUnit != null;
+
+    if (
+      product.quantityUnit != null &&
+      (product.quantityNormalized == null || quantityWasUpdated)
+    ) {
+      product.quantityNormalized = normalizeQuantity(
+        product.quantityPerUnit,
+        product.quantityUnit,
+      );
+    }
+
+    const portionWasUpdated =
+      updateProductDto.portionCount != null ||
+      updateProductDto.portionUnit != null ||
+      updateProductDto.portionQuantityNormalized != null;
+    const shouldRecomputeFromCount =
+      quantityWasUpdated && updateProductDto.portionQuantityNormalized == null;
+
+    const resolvedPortion = this.resolvePortionDefinition(
+      product.quantityNormalized,
+      product.portionCount,
+      product.portionUnit,
+      shouldRecomputeFromCount ? null : product.portionQuantityNormalized,
+      {
+        bypassIfUntouched: !portionWasUpdated && !quantityWasUpdated,
+      },
+    );
+    Object.assign(product, resolvedPortion);
+  }
+
+  private async updateProductCategory(
+    manager: EntityManager,
+    product: Product,
+    updateProductDto: UpdateProductDto,
+  ): Promise<void> {
+    if (updateProductDto.clearCategory) {
+      product.category = null;
+      return;
+    }
+
+    if (updateProductDto.categoryId != null) {
+      product.category = await this.resolveCategory(
+        manager,
+        updateProductDto.categoryId,
+      );
+    }
+  }
+
+  private async updateProductTags(
+    manager: EntityManager,
+    product: Product,
+    updateProductDto: UpdateProductDto,
+  ): Promise<void> {
+    if (updateProductDto.tagIdsToAdd?.length) {
+      const toAdd = await manager
+        .getRepository(Tag)
+        .findBy({ id: In(updateProductDto.tagIdsToAdd) });
+      const merged = new Map<number, Tag>();
+      product.tags.forEach((tag) => merged.set(tag.id, tag));
+      toAdd.forEach((tag) => merged.set(tag.id, tag));
+      product.tags = Array.from(merged.values());
+    }
+
+    if (updateProductDto.tagIdsToRemove?.length) {
+      product.tags = product.tags.filter(
+        (tag) => !updateProductDto.tagIdsToRemove?.includes(tag.id),
+      );
+    }
+  }
+
+  private async updateProductNutritionValues(
+    manager: EntityManager,
+    product: Product,
+    nutritionValuesUpdated: UpdateProductDto['nutritionValuesUpdated'],
+  ): Promise<void> {
+    if (!nutritionValuesUpdated?.length) {
+      return;
+    }
+
+    const existing = product.nutritionValues ?? [];
+    const byId = new Map(existing.map((nv) => [nv.id, nv]));
+    const toPersist: NutritionValue[] = [];
+
+    for (const incoming of nutritionValuesUpdated) {
+      const { id: nutritionValueId, ...rest } = incoming;
+
+      if (nutritionValueId == null) {
+        this.assertNutritionUnitMatchesKey(rest.nutritionKey, rest.unit);
+        const created = manager
+          .getRepository(NutritionValue)
+          .create({ ...rest, product });
+        existing.push(created);
+        toPersist.push(created);
+        continue;
+      }
+
+      const current = byId.get(nutritionValueId);
+      if (!current) {
+        throw new BadRequestException(
+          `NutritionValue #${nutritionValueId} n'appartient pas au produit`,
+        );
+      }
+      this.assertNutritionUnitMatchesKey(
+        rest.nutritionKey ?? current.nutritionKey,
+        rest.unit ?? current.unit,
+      );
+      Object.assign(current, rest);
+      toPersist.push(current);
+    }
+
+    if (toPersist.length) {
+      await manager.getRepository(NutritionValue).save(toPersist);
+    }
+
+    product.nutritionValues = existing;
+  }
+
+  private async updateProductPrice(
+    manager: EntityManager,
+    product: Product,
+    updateProductDto: UpdateProductDto,
+    currentPrice: ResolvedProductPrice,
+    now: Date,
+  ): Promise<void> {
+    const hasPriceField = this.hasOwn(updateProductDto, 'price');
+    const hasPriceUnitField = this.hasOwn(updateProductDto, 'priceUnit');
+    if (!hasPriceField && !hasPriceUnitField) {
+      return;
+    }
+
+    const { price, priceUnit, priceEffectiveFrom } = updateProductDto;
+    this.productPricingService.assertPricePayload(
+      price ?? null,
+      priceUnit ?? null,
+    );
+
+    if (price == null || priceUnit == null) {
+      if (currentPrice.price != null || currentPrice.priceUnit != null) {
+        throw new BadRequestException(
+          'Clearing an existing price is not supported',
+        );
+      }
+      return;
+    }
+
+    const priceChanged =
+      currentPrice.price !== price || currentPrice.priceUnit !== priceUnit;
+    if (!priceChanged) {
+      return;
+    }
+
+    const effectiveFrom =
+      this.productPricingService.parseOptionalDateTime(
+        priceEffectiveFrom ?? null,
+        'priceEffectiveFrom',
+      ) ?? now;
+    await this.productPricingService.createScheduledPriceVersion(
+      product,
+      price,
+      priceUnit,
+      effectiveFrom,
+      manager,
+    );
   }
 
   async remove(id: number) {
@@ -365,7 +489,10 @@ export class ProductService {
     return category;
   }
 
-  private async resolveTags(manager: EntityManager, tagIds?: number[]): Promise<Tag[]> {
+  private async resolveTags(
+    manager: EntityManager,
+    tagIds?: number[],
+  ): Promise<Tag[]> {
     return tagIds?.length
       ? manager.getRepository(Tag).findBy({ id: In(tagIds) })
       : [];
@@ -416,7 +543,9 @@ export class ProductService {
     }
 
     if (!hasPortionUnit) {
-      throw new BadRequestException('portionUnit is required when defining portions');
+      throw new BadRequestException(
+        'portionUnit is required when defining portions',
+      );
     }
 
     if (!hasPortionCount && !hasPortionQuantity) {
@@ -425,19 +554,26 @@ export class ProductService {
       );
     }
 
-    if (hasPortionCount && (portionCount as number) <= 0) {
+    if (hasPortionCount && portionCount <= 0) {
       throw new BadRequestException('portionCount must be greater than 0');
     }
 
-    if (hasPortionQuantity && (portionQuantityNormalized as number) <= 0) {
-      throw new BadRequestException('portionQuantityNormalized must be greater than 0');
+    if (hasPortionQuantity && portionQuantityNormalized <= 0) {
+      throw new BadRequestException(
+        'portionQuantityNormalized must be greater than 0',
+      );
     }
 
     const resolvedPortionQuantity =
-      portionQuantityNormalized ?? quantityNormalized / (portionCount as number);
+      portionQuantityNormalized ?? quantityNormalized / (portionCount ?? 0);
 
-    if (!Number.isFinite(resolvedPortionQuantity) || resolvedPortionQuantity <= 0) {
-      throw new BadRequestException('Unable to resolve a valid portionQuantityNormalized');
+    if (
+      !Number.isFinite(resolvedPortionQuantity) ||
+      resolvedPortionQuantity <= 0
+    ) {
+      throw new BadRequestException(
+        'Unable to resolve a valid portionQuantityNormalized',
+      );
     }
 
     return {
@@ -464,6 +600,6 @@ export class ProductService {
   }
 
   private hasOwn(value: object, field: string): boolean {
-    return Object.prototype.hasOwnProperty.call(value, field);
+    return Object.hasOwn(value, field);
   }
 }

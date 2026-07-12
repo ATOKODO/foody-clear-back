@@ -18,7 +18,6 @@ import { CreateInputDayItemDto } from './dto/create-input-day-item.dto';
 import { CreateInputDayItemsDto } from './dto/create-input-day-items.dto';
 import { UpdateExternalMealEntryDto } from './dto/update-external-meal-entry.dto';
 import { UpdateInputDayItemDto } from './dto/update-input-day-item.dto';
-import { QuantityUnit } from 'src/product/enums/quantity-unit.enum';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 import { Inventory } from 'src/inventory/entities/inventory.entity';
 import { InventoryProduct } from 'src/inventory/entities/inventory-product.entity';
@@ -43,10 +42,7 @@ import {
   CatalogProductPort,
   CatalogProductRecord,
 } from 'src/contexts/planning/application/ports/catalog-product.port';
-import {
-  INPUT_DAY_COMMANDS_PORT,
-  InputDayCommandsPort,
-} from 'src/contexts/planning/application/ports/input-day-commands.port';
+import { InputDayCommandsPort } from 'src/contexts/planning/application/ports/input-day-commands.port';
 import {
   INVENTORY_STOCK_PORT,
   InventoryStockPort,
@@ -373,9 +369,12 @@ export class InputDayService implements InputDayCommandsPort {
         return;
       }
 
-      const requirements = await this.mealPrepService.resolveTemplateItemRequirements(templateItem);
+      const requirements =
+        await this.mealPrepService.resolveTemplateItemRequirements(
+          templateItem,
+        );
       for (const { product, qtyNormalized } of requirements.values()) {
-        const qtyUnit = this.getDefaultInputUnit(product.quantityUnit) as ProductQuantityInputUnit;
+        const qtyUnit = this.getDefaultInputUnit(product.quantityUnit);
         const slotInput = {
           productId: product.id,
           inventoryIds,
@@ -472,12 +471,14 @@ export class InputDayService implements InputDayCommandsPort {
             );
 
       const currentInventoryId = item.inventoryId ?? item.inventory?.id ?? null;
-      const nextInventoryIds =
-        this.hasOwn(dto, 'inventoryIds') || this.hasOwn(dto, 'inventoryId')
-          ? this.resolveInventoryIds(dto)
-          : currentInventoryId !== null
-            ? [currentInventoryId]
-            : [];
+      let nextInventoryIds: number[];
+      if (this.hasOwn(dto, 'inventoryIds') || this.hasOwn(dto, 'inventoryId')) {
+        nextInventoryIds = this.resolveInventoryIds(dto);
+      } else if (currentInventoryId === null) {
+        nextInventoryIds = [];
+      } else {
+        nextInventoryIds = [currentInventoryId];
+      }
 
       if (!nextInventoryIds.length) {
         throw new BadRequestException(
@@ -590,7 +591,8 @@ export class InputDayService implements InputDayCommandsPort {
           await this.inventoryStockPort.restore(transactionContext, {
             inventoryId: currentItem.inventoryId,
             productId: currentItem.product.id,
-            productQuantityNormalized: currentItem.product.quantityNormalized ?? null,
+            productQuantityNormalized:
+              currentItem.product.quantityNormalized ?? null,
             qtyNormalized,
           });
         }
@@ -619,7 +621,9 @@ export class InputDayService implements InputDayCommandsPort {
         context,
         dto,
       );
-      const saved = await manager.getRepository(InputDayExternalEntry).save(entry);
+      const saved = await manager
+        .getRepository(InputDayExternalEntry)
+        .save(entry);
       return this.findExternalEntryOrFail(saved.id, manager);
     });
   }
@@ -636,12 +640,13 @@ export class InputDayService implements InputDayCommandsPort {
       const entry = await this.findExternalEntryOrFail(entryId, manager, true);
       this.assertExternalEntryDate(entry, normalizedDateLocal);
 
-      const nextDateLocal = this.hasOwn(dto, 'dateLocal') && dto.dateLocal
-        ? this.validateDateLocal(
-            this.parseRequiredString(dto.dateLocal, 'dateLocal'),
-            'dateLocal',
-          )
-        : normalizedDateLocal;
+      const nextDateLocal =
+        this.hasOwn(dto, 'dateLocal') && dto.dateLocal
+          ? this.validateDateLocal(
+              this.parseRequiredString(dto.dateLocal, 'dateLocal'),
+              'dateLocal',
+            )
+          : normalizedDateLocal;
       const nextContext = await this.getDayContext(nextDateLocal);
       const nextInputDay =
         nextDateLocal === normalizedDateLocal
@@ -699,7 +704,8 @@ export class InputDayService implements InputDayCommandsPort {
       current ?? undefined,
     );
 
-    const entry = current ?? manager.getRepository(InputDayExternalEntry).create();
+    const entry =
+      current ?? manager.getRepository(InputDayExternalEntry).create();
     entry.inputDay = inputDay;
     entry.name = this.parseRequiredString(dto.name, 'name');
     entry.restaurantName = this.parseNullableString(
@@ -729,7 +735,8 @@ export class InputDayService implements InputDayCommandsPort {
     entry.slotId = slotSelection.slot?.id ?? null;
     entry.slotKey = slotSelection.slotKey;
     entry.occurredAt =
-      this.parseNullableDateTime(dto.occurredAt, 'occurredAt') ?? this.clock.now();
+      this.parseNullableDateTime(dto.occurredAt, 'occurredAt') ??
+      this.clock.now();
 
     return entry;
   }
@@ -805,9 +812,7 @@ export class InputDayService implements InputDayCommandsPort {
   }
 
   private async getDayContext(dateLocal: string): Promise<DayContext> {
-    return this.planningReadModel.getDayContext(
-      dateLocal,
-    ) as Promise<DayContext>;
+    return this.planningReadModel.getDayContext(dateLocal);
   }
 
   private resolveCycleTargets(
@@ -917,9 +922,8 @@ export class InputDayService implements InputDayCommandsPort {
           convertedItemId: convertedItem?.id ?? null,
           stockAvailability: stock.stockAvailability,
           stockByInventory: stock.stockByInventory,
-          nutritionValue: this.computeResolvedTemplateNutritionValue(
-            requirements,
-          ),
+          nutritionValue:
+            this.computeResolvedTemplateNutritionValue(requirements),
           resolvedProducts,
         };
       }),
@@ -989,7 +993,7 @@ export class InputDayService implements InputDayCommandsPort {
   }
 
   private hasOwn(value: object, field: string): boolean {
-    return Object.prototype.hasOwnProperty.call(value, field);
+    return Object.hasOwn(value, field);
   }
 
   private parseRequiredString(value: unknown, field: string): string {
@@ -1393,12 +1397,16 @@ export class InputDayService implements InputDayCommandsPort {
       context,
       this.parseSlotInput(dto),
     );
-    const occurredAt = options?.occurredAt
-      ? options.occurredAt
-      : this.hasOwn(dto, 'occurredAt')
-        ? (this.parseNullableDateTime(dto.occurredAt, 'occurredAt') ??
-          this.clock.now())
-        : this.clock.now();
+    let occurredAt: Date;
+    if (options?.occurredAt) {
+      occurredAt = options.occurredAt;
+    } else if (this.hasOwn(dto, 'occurredAt')) {
+      occurredAt =
+        this.parseNullableDateTime(dto.occurredAt, 'occurredAt') ??
+        this.clock.now();
+    } else {
+      occurredAt = this.clock.now();
+    }
 
     const item = manager.getRepository(InputDayItem).create({
       inputDay,
@@ -1589,7 +1597,10 @@ export class InputDayService implements InputDayCommandsPort {
     });
 
     return Object.fromEntries(
-      Object.entries(totals).map(([key, value]) => [key, this.roundNumber(value)]),
+      Object.entries(totals).map(([key, value]) => [
+        key,
+        this.roundNumber(value),
+      ]),
     );
   }
 

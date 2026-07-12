@@ -8,6 +8,7 @@ import { InputDayItem } from 'src/input-day/entities/input-day-item.entity';
 import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.entity';
 import { Template } from 'src/template/entities/template.entity';
 import { TemplateItem } from 'src/template/entities/template-item.entity';
+import { DaySet } from 'src/day-set/entities/day-set.entity';
 import {
   INVENTORY_STOCK_PORT,
   InventoryDescriptor,
@@ -119,7 +120,7 @@ type InputDayTemplateItemSummary = {
 type DayContext = {
   inputDay: InputDay | null;
   assignment: CycleAssignment | null;
-  daySet: any | null;
+  daySet: DaySet | null;
   dayIndex: number | null;
   slots: SlotDescriptor[];
   cycleTargets: NutritionTotals | null;
@@ -196,32 +197,34 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       monthStart.plus({ days: offset }).toFormat('yyyy-LL-dd'),
     );
 
-    const [inputDays, assignments, monthItems, monthExternalEntries] = await Promise.all([
-      this.inputDayRepo.find({
-        where: {
-          dateLocal: Between(startDateLocal, endDateLocal),
-        },
-        relations: {
-          manualTemplate: {
-            items: {
-              slot: true,
-              product: {
-                nutritionValues: true,
+    const [inputDays, assignments, monthItems, monthExternalEntries] =
+      await Promise.all([
+        this.inputDayRepo.find({
+          where: {
+            dateLocal: Between(startDateLocal, endDateLocal),
+          },
+          relations: {
+            manualTemplate: {
+              items: {
+                slot: true,
+                product: {
+                  nutritionValues: true,
+                },
               },
             },
           },
-        },
-      }),
-      this.findAssignmentsInRange(startDateLocal, endDateLocal),
-      this.findItemsInRange(startDateLocal, endDateLocal),
-      this.findExternalEntriesInRange(startDateLocal, endDateLocal),
-    ]);
+        }),
+        this.findAssignmentsInRange(startDateLocal, endDateLocal),
+        this.findItemsInRange(startDateLocal, endDateLocal),
+        this.findExternalEntriesInRange(startDateLocal, endDateLocal),
+      ]);
 
     const inputDayByDate = new Map(
       inputDays.map((inputDay) => [inputDay.dateLocal, inputDay] as const),
     );
     const itemsByDate = this.groupItemsByDate(monthItems);
-    const externalEntriesByDate = this.groupExternalEntriesByDate(monthExternalEntries);
+    const externalEntriesByDate =
+      this.groupExternalEntriesByDate(monthExternalEntries);
 
     const days = await Promise.all(
       dateLocals.map((dayLocal) => {
@@ -338,13 +341,11 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       inputDay?.manualTemplate ??
       activeDaySet?.template ??
       cycleDefaultTemplate;
-    const templateSource = inputDay?.manualTemplate
-      ? 'manual'
-      : activeDaySet?.template
-        ? 'daySet'
-        : cycleDefaultTemplate
-          ? 'cycle'
-          : 'none';
+    const templateSource = this.resolveTemplateSource(
+      inputDay?.manualTemplate,
+      activeDaySet?.template,
+      cycleDefaultTemplate,
+    );
 
     return {
       inputDay,
@@ -468,7 +469,6 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     return itemsByDate;
   }
 
-
   private async findExternalEntriesInRange(
     fromDateLocal: string,
     toDateLocal: string,
@@ -572,7 +572,9 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     );
     flattenedExternalEntries.forEach((entry) => {
       const matchingSlot =
-        (entry.slotKey ? (slotMap.get(entry.slotKey)?.descriptor ?? null) : null) ??
+        (entry.slotKey
+          ? (slotMap.get(entry.slotKey)?.descriptor ?? null)
+          : null) ??
         this.slotResolver.resolveForDateTime(
           new Date(entry.occurredAt),
           orderedSlots,
@@ -586,7 +588,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     const templateItems = await this.buildInputDayTemplateItems(
       context.template,
       allItems,
-      { includeStock: options.includeTemplateStock ?? true },
+      { includeStock: options?.includeTemplateStock ?? true },
     );
     const pendingTemplateItems = templateItems.filter(
       (item) => item.status === 'pending',
@@ -742,10 +744,27 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     };
   }
 
+  private resolveTemplateSource(
+    manualTemplate: Template | null | undefined,
+    daySetTemplate: Template | null | undefined,
+    cycleDefaultTemplate: Template | null | undefined,
+  ): TemplateAssociationSource {
+    if (manualTemplate) {
+      return 'manual';
+    }
+    if (daySetTemplate) {
+      return 'daySet';
+    }
+    if (cycleDefaultTemplate) {
+      return 'cycle';
+    }
+    return 'none';
+  }
+
   private async buildInputDayTemplateItems(
     template: Template | null,
     items: InputDayItem[],
-    options: { includeStock: boolean } = { includeStock: true },
+    options?: { includeStock: boolean },
   ): Promise<InputDayTemplateItemSummary[]> {
     if (!template) {
       return [];
@@ -769,8 +788,12 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
 
     return Promise.all(
       templateItems.map(async (templateItem) => {
-        const qtyNormalized = this.resolveStoredTemplateQtyNormalized(templateItem);
-        const requirements = await this.mealPrepService.resolveTemplateItemRequirements(templateItem);
+        const qtyNormalized =
+          this.resolveStoredTemplateQtyNormalized(templateItem);
+        const requirements =
+          await this.mealPrepService.resolveTemplateItemRequirements(
+            templateItem,
+          );
         const [resolvedProducts, stock] = await Promise.all([
           this.mealPrepService.buildResolvedProductPayload(requirements),
           this.mealPrepService.buildAggregateAvailability(requirements),
@@ -806,7 +829,8 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
           convertedItemId: convertedItem?.id ?? null,
           stockAvailability: stock.stockAvailability,
           stockByInventory: stock.stockByInventory,
-          nutritionValue: this.computeResolvedRequirementsNutritionValue(requirements),
+          nutritionValue:
+            this.computeResolvedRequirementsNutritionValue(requirements),
           resolvedProducts,
         };
       }),
@@ -895,21 +919,28 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
   }
 
   private computeResolvedRequirementsNutritionValue(
-    requirements: Map<number, { product: { nutritionValues?: unknown[] }; qtyNormalized: number }>,
+    requirements: Map<
+      number,
+      { product: { nutritionValues?: unknown[] }; qtyNormalized: number }
+    >,
   ): NutritionTotals {
     const totals: NutritionTotals = {};
     requirements.forEach(({ product, qtyNormalized }) => {
-      const nutritionValue = this.nutritionAccumulator.computeItemNutritionValue(
-        (product.nutritionValues ?? []) as never[],
-        qtyNormalized,
-      );
+      const nutritionValue =
+        this.nutritionAccumulator.computeItemNutritionValue(
+          (product.nutritionValues ?? []) as never[],
+          qtyNormalized,
+        );
       Object.entries(nutritionValue).forEach(([key, value]) => {
         totals[key] = (totals[key] ?? 0) + value;
       });
     });
 
     return Object.fromEntries(
-      Object.entries(totals).map(([key, value]) => [key, this.roundNumber(value)]),
+      Object.entries(totals).map(([key, value]) => [
+        key,
+        this.roundNumber(value),
+      ]),
     );
   }
 
@@ -1030,7 +1061,6 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     const resolved = item.slot?.key ?? item.slotKey ?? null;
     return resolved?.trim().length ? resolved.trim() : null;
   }
-
 
   private resolveStoredExternalSlotKey(
     entry: Pick<InputDayExternalEntry, 'slot' | 'slotKey'>,

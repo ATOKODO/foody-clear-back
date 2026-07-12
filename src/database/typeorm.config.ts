@@ -1,4 +1,4 @@
-import { join } from 'path';
+import { join } from 'node:path';
 import { config as loadEnv } from 'dotenv';
 import { DataSource, DataSourceOptions } from 'typeorm';
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
@@ -27,7 +27,9 @@ function parseBoolean(value: string): boolean {
   return value.trim().toLowerCase() === 'true';
 }
 
-export function buildTypeOrmOptions(configService?: ConfigReader): TypeOrmModuleOptions {
+export function buildTypeOrmOptions(
+  configService?: ConfigReader,
+): TypeOrmModuleOptions {
   return {
     type: 'postgres',
     host: readConfigValue('POSTGRES_HOST', configService),

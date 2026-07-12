@@ -1,6 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
 import { Product } from 'src/product/entities/product.entity';
-import { ProductPricingService } from 'src/product/product-pricing.service';
 import { PortionUnit } from 'src/product/enums/portion-unit.enum';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 import { InventoryService } from './inventory.service';
@@ -41,13 +40,12 @@ describe('InventoryService', () => {
     })),
   };
 
-  const buildInventory = (): Inventory =>
-    ({
-      id: 1,
-      name: 'Main',
-      inventoryProducts: [],
-      productCount: 0,
-    }) as Inventory;
+  const buildInventory = (): Inventory => ({
+    id: 1,
+    name: 'Main',
+    inventoryProducts: [],
+    productCount: 0,
+  });
 
   const buildProduct = (overrides: Partial<Product> = {}): Product =>
     ({
@@ -98,7 +96,10 @@ describe('InventoryService', () => {
       }),
     };
     const dataSource = {
-      transaction: jest.fn(async (callback: (value: typeof manager) => unknown) => callback(manager)),
+      transaction: jest.fn(
+        async (callback: (value: typeof manager) => unknown) =>
+          callback(manager),
+      ),
     };
 
     service = new InventoryService(

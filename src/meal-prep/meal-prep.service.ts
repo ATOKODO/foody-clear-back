@@ -9,7 +9,10 @@ import { Inventory } from 'src/inventory/entities/inventory.entity';
 import { InventoryProduct } from 'src/inventory/entities/inventory-product.entity';
 import { Product } from 'src/product/entities/product.entity';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
-import { computeQtyNormalized, toProductUnits } from 'src/product/product-quantity.util';
+import {
+  computeQtyNormalized,
+  toProductUnits,
+} from 'src/product/product-quantity.util';
 import { ShoppingListService } from 'src/shopping-list/shopping-list.service';
 import { CreateMealPrepShoppingListDto } from './dto/create-meal-prep-shopping-list.dto';
 import {
@@ -87,11 +90,11 @@ export class MealPrepService {
   async updateDish(id: number, dto: UpdatePreparedDishDto) {
     const dish = await this.findPreparedDishEntityOrFail(id);
 
-    if (Object.prototype.hasOwnProperty.call(dto, 'name')) {
+    if (Object.hasOwn(dto, 'name')) {
       dish.name = this.parseRequiredString(dto.name, 'name');
     }
 
-    if (Object.prototype.hasOwnProperty.call(dto, 'items')) {
+    if (Object.hasOwn(dto, 'items')) {
       await this.preparedDishItemRepo.delete({ dishId: dish.id });
       dish.items = await this.buildDishItems(dto.items ?? []);
     }
@@ -116,11 +119,13 @@ export class MealPrepService {
 
     return this.shoppingListService.create({
       name: dto.name?.trim() || `${dish.name} - achats`,
-      items: Array.from(requirements.values()).map(({ product, qtyNormalized }) => ({
-        productId: product.id,
-        qty: Math.max(1, Math.ceil(toProductUnits(product, qtyNormalized))),
-        qtyUnit: ProductQuantityInputUnit.UNIT,
-      })),
+      items: Array.from(requirements.values()).map(
+        ({ product, qtyNormalized }) => ({
+          productId: product.id,
+          qty: Math.max(1, Math.ceil(toProductUnits(product, qtyNormalized))),
+          qtyUnit: ProductQuantityInputUnit.UNIT,
+        }),
+      ),
     });
   }
 
@@ -159,11 +164,11 @@ export class MealPrepService {
   async updateMeal(id: number, dto: UpdatePreparedMealDto) {
     const meal = await this.findPreparedMealEntityOrFail(id);
 
-    if (Object.prototype.hasOwnProperty.call(dto, 'name')) {
+    if (Object.hasOwn(dto, 'name')) {
       meal.name = this.parseRequiredString(dto.name, 'name');
     }
 
-    if (Object.prototype.hasOwnProperty.call(dto, 'items')) {
+    if (Object.hasOwn(dto, 'items')) {
       await this.preparedMealItemRepo.delete({ mealId: meal.id });
       meal.items = await this.buildMealItems(dto.items ?? []);
     }
@@ -188,11 +193,13 @@ export class MealPrepService {
 
     return this.shoppingListService.create({
       name: dto.name?.trim() || `${meal.name} - achats`,
-      items: Array.from(requirements.values()).map(({ product, qtyNormalized }) => ({
-        productId: product.id,
-        qty: Math.max(1, Math.ceil(toProductUnits(product, qtyNormalized))),
-        qtyUnit: ProductQuantityInputUnit.UNIT,
-      })),
+      items: Array.from(requirements.values()).map(
+        ({ product, qtyNormalized }) => ({
+          productId: product.id,
+          qty: Math.max(1, Math.ceil(toProductUnits(product, qtyNormalized))),
+          qtyUnit: ProductQuantityInputUnit.UNIT,
+        }),
+      ),
     });
   }
 
@@ -224,38 +231,51 @@ export class MealPrepService {
 
     if (itemType === 'dish') {
       if (!item.dish) {
-        throw new BadRequestException('Template dish item is missing dish relation');
+        throw new BadRequestException(
+          'Template dish item is missing dish relation',
+        );
       }
       return this.resolveDishRequirements(item.dish, item.qty);
     }
 
     if (itemType === 'meal') {
       if (!item.meal) {
-        throw new BadRequestException('Template meal item is missing meal relation');
+        throw new BadRequestException(
+          'Template meal item is missing meal relation',
+        );
       }
       return this.resolveMealRequirements(item.meal, item.qty);
     }
 
     if (!item.product) {
-      throw new BadRequestException('Template product item is missing product relation');
+      throw new BadRequestException(
+        'Template product item is missing product relation',
+      );
     }
 
-    const qtyUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product.quantityUnit);
+    const qtyUnit =
+      item.qtyUnit ?? this.getDefaultInputUnit(item.product.quantityUnit);
     const qtyNormalized = computeQtyNormalized(item.product, item.qty, qtyUnit);
-    return new Map([[item.product.id, { product: item.product, qtyNormalized }]]);
+    return new Map([
+      [item.product.id, { product: item.product, qtyNormalized }],
+    ]);
   }
 
   async buildResolvedProductPayload(
     requirements: Map<number, ResolvedProductRequirement>,
   ) {
     return Array.from(requirements.values())
-      .sort((left, right) => left.product.name.localeCompare(right.product.name, 'fr'))
+      .sort((left, right) =>
+        left.product.name.localeCompare(right.product.name, 'fr'),
+      )
       .map(({ product, qtyNormalized }) => {
         const qtyUnit = this.getDefaultInputUnit(product.quantityUnit);
         return {
           productId: product.id,
           productName: product.name,
-          qty: this.roundNumber(this.denormalizeQty(product, qtyNormalized, qtyUnit)),
+          qty: this.roundNumber(
+            this.denormalizeQty(product, qtyNormalized, qtyUnit),
+          ),
           qtyUnit,
           qtyNormalized: this.roundNumber(qtyNormalized),
           product,
@@ -278,12 +298,16 @@ export class MealPrepService {
       : [];
 
     const stockByProductId = new Map<number, Map<number, number>>();
-    productIds.forEach((productId) => stockByProductId.set(productId, new Map()));
+    productIds.forEach((productId) =>
+      stockByProductId.set(productId, new Map()),
+    );
     inventoryProducts.forEach((entry) => {
-      const inventoryMap = stockByProductId.get(entry.productId) ?? new Map<number, number>();
+      const inventoryMap =
+        stockByProductId.get(entry.productId) ?? new Map<number, number>();
       inventoryMap.set(
         entry.inventory.id,
-        (inventoryMap.get(entry.inventory.id) ?? 0) + (entry.qtyOnHandNormalized ?? 0),
+        (inventoryMap.get(entry.inventory.id) ?? 0) +
+          (entry.qtyOnHandNormalized ?? 0),
       );
       stockByProductId.set(entry.productId, inventoryMap);
     });
@@ -301,15 +325,19 @@ export class MealPrepService {
     }> = [];
 
     for (const { product, qtyNormalized } of requirements.values()) {
-      const productStockMap = stockByProductId.get(product.id) ?? new Map<number, number>();
-      const availableQtyNormalized = Array.from(productStockMap.values()).reduce(
-        (sum, value) => sum + value,
-        0,
-      );
+      const productStockMap =
+        stockByProductId.get(product.id) ?? new Map<number, number>();
+      const availableQtyNormalized = Array.from(
+        productStockMap.values(),
+      ).reduce((sum, value) => sum + value, 0);
       requestedQtyNormalized += qtyNormalized;
       totalAvailableNormalized += availableQtyNormalized;
-      enoughStock = enoughStock && availableQtyNormalized + 1e-6 >= qtyNormalized;
-      const productMax = qtyNormalized > 0 ? Math.floor((availableQtyNormalized + 1e-6) / qtyNormalized) : 0;
+      enoughStock =
+        enoughStock && availableQtyNormalized + 1e-6 >= qtyNormalized;
+      const productMax =
+        qtyNormalized > 0
+          ? Math.floor((availableQtyNormalized + 1e-6) / qtyNormalized)
+          : 0;
       maxPreparations = Math.min(maxPreparations, productMax);
       if (availableQtyNormalized + 1e-6 < qtyNormalized) {
         missingProducts.push({
@@ -317,7 +345,9 @@ export class MealPrepService {
           productName: product.name,
           requiredQtyNormalized: this.roundNumber(qtyNormalized),
           availableQtyNormalized: this.roundNumber(availableQtyNormalized),
-          missingQtyNormalized: this.roundNumber(qtyNormalized - availableQtyNormalized),
+          missingQtyNormalized: this.roundNumber(
+            qtyNormalized - availableQtyNormalized,
+          ),
         });
       }
     }
@@ -330,9 +360,11 @@ export class MealPrepService {
       let inventoryEnoughStock = true;
       let inventoryTotalAvailable = 0;
       for (const { product, qtyNormalized } of requirements.values()) {
-        const available = stockByProductId.get(product.id)?.get(inventory.id) ?? 0;
+        const available =
+          stockByProductId.get(product.id)?.get(inventory.id) ?? 0;
         inventoryTotalAvailable += available;
-        inventoryEnoughStock = inventoryEnoughStock && available + 1e-6 >= qtyNormalized;
+        inventoryEnoughStock =
+          inventoryEnoughStock && available + 1e-6 >= qtyNormalized;
       }
 
       return {
@@ -361,7 +393,8 @@ export class MealPrepService {
   private async buildDishResponse(dish: PreparedDish) {
     const hydratedDish = await this.findPreparedDishEntityOrFail(dish.id);
     const requirements = await this.resolveDishRequirements(hydratedDish, 1);
-    const resolvedProducts = await this.buildResolvedProductPayload(requirements);
+    const resolvedProducts =
+      await this.buildResolvedProductPayload(requirements);
     const stock = await this.buildAggregateAvailability(requirements);
 
     return {
@@ -378,7 +411,8 @@ export class MealPrepService {
   private async buildMealResponse(meal: PreparedMeal) {
     const hydratedMeal = await this.findPreparedMealEntityOrFail(meal.id);
     const requirements = await this.resolveMealRequirements(hydratedMeal, 1);
-    const resolvedProducts = await this.buildResolvedProductPayload(requirements);
+    const resolvedProducts =
+      await this.buildResolvedProductPayload(requirements);
     const stock = await this.buildAggregateAvailability(requirements);
 
     return {
@@ -393,20 +427,31 @@ export class MealPrepService {
   }
 
   private async buildDishItems(items: PreparedDishItemInputDto[]) {
-    const normalizedItems = items.filter((item) => item && Number(item.qty) > 0);
+    const normalizedItems = items.filter(
+      (item) => item && Number(item.qty) > 0,
+    );
     if (!normalizedItems.length) {
-      throw new BadRequestException('Prepared dish requires at least one product');
+      throw new BadRequestException(
+        'Prepared dish requires at least one product',
+      );
     }
 
-    const products = await this.getProductsByIdsOrFail(normalizedItems.map((item) => item.productId));
-    const productById = new Map(products.map((product) => [product.id, product]));
+    const products = await this.getProductsByIdsOrFail(
+      normalizedItems.map((item) => item.productId),
+    );
+    const productById = new Map(
+      products.map((product) => [product.id, product]),
+    );
 
     return normalizedItems.map((item) => {
       const product = productById.get(item.productId);
       if (!product) {
-        throw new NotFoundException(`Product with id ${item.productId} not found`);
+        throw new NotFoundException(
+          `Product with id ${item.productId} not found`,
+        );
       }
-      const qtyUnit = item.qtyUnit ?? this.getDefaultInputUnit(product.quantityUnit);
+      const qtyUnit =
+        item.qtyUnit ?? this.getDefaultInputUnit(product.quantityUnit);
       return this.preparedDishItemRepo.create({
         productId: product.id,
         product,
@@ -418,35 +463,53 @@ export class MealPrepService {
   }
 
   private async buildMealItems(items: PreparedMealItemInputDto[]) {
-    const normalizedItems = items.filter((item) => item && Number(item.qty) > 0);
+    const normalizedItems = items.filter(
+      (item) => item && Number(item.qty) > 0,
+    );
     if (!normalizedItems.length) {
       throw new BadRequestException('Prepared meal requires at least one line');
     }
 
     const productIds = normalizedItems
-      .filter((item) => item.itemType === 'product' && typeof item.productId === 'number')
+      .filter(
+        (item) =>
+          item.itemType === 'product' && typeof item.productId === 'number',
+      )
       .map((item) => item.productId as number);
     const dishIds = normalizedItems
-      .filter((item) => item.itemType === 'dish' && typeof item.dishId === 'number')
+      .filter(
+        (item) => item.itemType === 'dish' && typeof item.dishId === 'number',
+      )
       .map((item) => item.dishId as number);
 
     const [products, dishes] = await Promise.all([
-      productIds.length ? this.getProductsByIdsOrFail(productIds) : Promise.resolve([]),
-      dishIds.length ? this.findPreparedDishesByIdsOrFail(dishIds) : Promise.resolve([]),
+      productIds.length
+        ? this.getProductsByIdsOrFail(productIds)
+        : Promise.resolve([]),
+      dishIds.length
+        ? this.findPreparedDishesByIdsOrFail(dishIds)
+        : Promise.resolve([]),
     ]);
-    const productById = new Map(products.map((product) => [product.id, product]));
+    const productById = new Map(
+      products.map((product) => [product.id, product]),
+    );
     const dishById = new Map(dishes.map((dish) => [dish.id, dish]));
 
     return normalizedItems.map((item) => {
       if (item.itemType === 'product') {
         if (typeof item.productId !== 'number') {
-          throw new BadRequestException('Prepared meal product item requires productId');
+          throw new BadRequestException(
+            'Prepared meal product item requires productId',
+          );
         }
         const product = productById.get(item.productId);
         if (!product) {
-          throw new NotFoundException(`Product with id ${item.productId} not found`);
+          throw new NotFoundException(
+            `Product with id ${item.productId} not found`,
+          );
         }
-        const qtyUnit = item.qtyUnit ?? this.getDefaultInputUnit(product.quantityUnit);
+        const qtyUnit =
+          item.qtyUnit ?? this.getDefaultInputUnit(product.quantityUnit);
         return this.preparedMealItemRepo.create({
           itemType: 'product',
           productId: product.id,
@@ -460,11 +523,15 @@ export class MealPrepService {
       }
 
       if (typeof item.dishId !== 'number') {
-        throw new BadRequestException('Prepared meal dish item requires dishId');
+        throw new BadRequestException(
+          'Prepared meal dish item requires dishId',
+        );
       }
       const dish = dishById.get(item.dishId);
       if (!dish) {
-        throw new NotFoundException(`PreparedDish with id ${item.dishId} not found`);
+        throw new NotFoundException(
+          `PreparedDish with id ${item.dishId} not found`,
+        );
       }
       return this.preparedMealItemRepo.create({
         itemType: 'dish',
@@ -492,9 +559,11 @@ export class MealPrepService {
       if (!item.product) {
         continue;
       }
-      const qtyUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product.quantityUnit);
+      const qtyUnit =
+        item.qtyUnit ?? this.getDefaultInputUnit(item.product.quantityUnit);
       const qtyNormalized =
-        (item.qtyNormalized ?? computeQtyNormalized(item.product, item.qty, qtyUnit)) * multiplier;
+        (item.qtyNormalized ??
+          computeQtyNormalized(item.product, item.qty, qtyUnit)) * multiplier;
       this.appendRequirement(requirements, item.product, qtyNormalized);
     }
 
@@ -513,9 +582,14 @@ export class MealPrepService {
     for (const item of hydratedMeal.items ?? []) {
       if (item.itemType === 'dish') {
         if (!item.dish) {
-          throw new BadRequestException(`PreparedMealItem #${item.id} is missing dish relation`);
+          throw new BadRequestException(
+            `PreparedMealItem #${item.id} is missing dish relation`,
+          );
         }
-        const nested = await this.resolveDishRequirements(item.dish, item.qty * multiplier);
+        const nested = await this.resolveDishRequirements(
+          item.dish,
+          item.qty * multiplier,
+        );
         nested.forEach(({ product, qtyNormalized }) =>
           this.appendRequirement(requirements, product, qtyNormalized),
         );
@@ -523,11 +597,15 @@ export class MealPrepService {
       }
 
       if (!item.product) {
-        throw new BadRequestException(`PreparedMealItem #${item.id} is missing product relation`);
+        throw new BadRequestException(
+          `PreparedMealItem #${item.id} is missing product relation`,
+        );
       }
-      const qtyUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product.quantityUnit);
+      const qtyUnit =
+        item.qtyUnit ?? this.getDefaultInputUnit(item.product.quantityUnit);
       const qtyNormalized =
-        (item.qtyNormalized ?? computeQtyNormalized(item.product, item.qty, qtyUnit)) * multiplier;
+        (item.qtyNormalized ??
+          computeQtyNormalized(item.product, item.qty, qtyUnit)) * multiplier;
       this.appendRequirement(requirements, item.product, qtyNormalized);
     }
 
@@ -547,7 +625,9 @@ export class MealPrepService {
   }
 
   private hasHydratedDishItems(dish: PreparedDish | null | undefined): boolean {
-    return Array.isArray(dish?.items) && dish.items.every((item) => !!item.product);
+    return (
+      Array.isArray(dish?.items) && dish.items.every((item) => !!item.product)
+    );
   }
 
   private hasHydratedMealItems(meal: PreparedMeal | null | undefined): boolean {
@@ -613,18 +693,24 @@ export class MealPrepService {
     const foundIds = new Set(dishes.map((dish) => dish.id));
     const missing = uniqueIds.filter((id) => !foundIds.has(id));
     if (missing.length) {
-      throw new NotFoundException(`PreparedDish with id ${missing.join(', ')} not found`);
+      throw new NotFoundException(
+        `PreparedDish with id ${missing.join(', ')} not found`,
+      );
     }
     return dishes;
   }
 
   private async getProductsByIdsOrFail(ids: number[]) {
     const uniqueIds = Array.from(new Set(ids));
-    const products = await this.productRepo.find({ where: { id: In(uniqueIds) } });
+    const products = await this.productRepo.find({
+      where: { id: In(uniqueIds) },
+    });
     const foundIds = new Set(products.map((product) => product.id));
     const missing = uniqueIds.filter((id) => !foundIds.has(id));
     if (missing.length) {
-      throw new NotFoundException(`Product with id ${missing.join(', ')} not found`);
+      throw new NotFoundException(
+        `Product with id ${missing.join(', ')} not found`,
+      );
     }
     return products;
   }
@@ -638,12 +724,19 @@ export class MealPrepService {
   }
 
   private getDefaultInputUnit(quantityUnit: string | null) {
-    const unit = quantityUnit === 'mg' || quantityUnit === 'g' || quantityUnit === 'kg'
-      ? ProductQuantityInputUnit.G
-      : quantityUnit === 'ml' || quantityUnit === 'l'
-        ? ProductQuantityInputUnit.ML
-        : ProductQuantityInputUnit.UNIT;
-    return unit;
+    if (
+      quantityUnit === 'mg' ||
+      quantityUnit === 'g' ||
+      quantityUnit === 'kg'
+    ) {
+      return ProductQuantityInputUnit.G;
+    }
+
+    if (quantityUnit === 'ml' || quantityUnit === 'l') {
+      return ProductQuantityInputUnit.ML;
+    }
+
+    return ProductQuantityInputUnit.UNIT;
   }
 
   private denormalizeQty(
