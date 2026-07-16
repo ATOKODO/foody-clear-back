@@ -14,11 +14,31 @@ yarn-debug.log*
 yarn-error.log*
 lerna-debug.log*
 
-# dotenv environment variable files
+# Environment and local credential files
 .env
-.env.development
-.env.test
-.env.production
+.env.*
+!.env.example
+!.env.*.example
+/.envrc
+/.direnv/
+/.npmrc
+
+# SonarScanner local output
+/.scannerwork/
+
+# Private keys and keystores
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Local databases and dumps
+*.db
+*.sqlite
+*.sqlite3
+*.dump
 
 # temp directory
 .temp
@@ -31,3 +51,7 @@ lerna-debug.log*
 !.vscode/launch.json
 !.vscode/extensions.json
 .history/*
+
+# JetBrains IDEs and operating system files
+.idea/
+.DS_Store
