@@ -1,10 +1,23 @@
 {
   "name": "foody-clear-back",
   "version": "1.0.0-alpha.1",
-  "description": "",
-  "author": "",
+  "description": "NestJS backend API for the Foody Clear food management application.",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
+  "author": "ATOKODO",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ATOKODO/foody-clear-back.git"
+  },
+  "homepage": "https://github.com/ATOKODO/foody-clear-back#readme",
+  "keywords": [
+    "nestjs",
+    "food-management",
+    "inventory",
+    "meal-planning",
+    "nutrition",
+    "shopping-list"
+  ],
   "scripts": {
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
