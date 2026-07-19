@@ -59,7 +59,7 @@
     "@nestjs/cli": "^11.0.16",
     "@nestjs/schematics": "^11.0.9",
     "@nestjs/testing": "^11.1.16",
-    "@swc/cli": "^0.6.0",
+    "@swc/cli": "^0.8.1",
     "@swc/core": "^1.10.7",
     "@types/express": "^5.0.0",
     "@types/jest": "^29.5.14",
@@ -80,13 +80,6 @@
     "tsconfig-paths": "^4.2.0",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.20.0"
-  },
-  "overrides": {
-    "ajv": "^8.18.0",
-    "picomatch": "^4.0.3",
-    "lodash": "^4.18.1",
-    "@xhmikosr/archive-type": "^8.0.1",
-    "file-type": "^22.0.0"
   },
   "jest": {
     "moduleFileExtensions": [
