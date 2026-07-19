@@ -72,11 +72,21 @@ describe('NutritionValueService', () => {
     ).resolves.toBe(value);
     productRepo.findOne.mockResolvedValue(null);
     await expect(
-      service.create({ productId: 99, nutritionKey: NutritionKey.PROTEIN, amount: 1, unit: NutritionUnit.G } as any),
+      service.create({
+        productId: 99,
+        nutritionKey: NutritionKey.PROTEIN,
+        amount: 1,
+        unit: NutritionUnit.G,
+      } as any),
     ).rejects.toThrow();
     productRepo.findOne.mockResolvedValue(product);
     await expect(
-      service.create({ productId: 1, nutritionKey: NutritionKey.ENERGY_KCAL, amount: 1, unit: NutritionUnit.G } as any),
+      service.create({
+        productId: 1,
+        nutritionKey: NutritionKey.ENERGY_KCAL,
+        amount: 1,
+        unit: NutritionUnit.G,
+      } as any),
     ).rejects.toThrow();
     nutritionRepo.findOne.mockResolvedValue(null);
     await expect(service.findOne(99)).rejects.toThrow();
@@ -85,7 +95,12 @@ describe('NutritionValueService', () => {
     await expect(service.update(2, { productId: 99 } as any)).rejects.toThrow();
     nutritionRepo.delete.mockResolvedValue({ affected: 0 });
     await expect(service.remove(99)).rejects.toThrow();
-    expect(() => (service as any).assertUnitMatchesKey(NutritionKey.PROTEIN, NutritionUnit.KCAL)).toThrow();
+    expect(() =>
+      (service as any).assertUnitMatchesKey(
+        NutritionKey.PROTEIN,
+        NutritionUnit.KCAL,
+      ),
+    ).toThrow();
     (service as any).assertUnitMatchesKey(null, null);
   });
 });

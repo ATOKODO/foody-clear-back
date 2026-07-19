@@ -3,7 +3,6 @@ import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-inp
 import { ShoppingList } from './entities/shopping-list.entity';
 import { ShoppingListItem } from './entities/shopping-list-item.entity';
 import { ShoppingListTemplate } from './entities/shopping-list-template.entity';
-import { ShoppingListTemplateItem } from './entities/shopping-list-template-item.entity';
 import { ShoppingListService } from './shopping-list.service';
 
 describe('ShoppingListService', () => {
@@ -121,12 +120,19 @@ describe('ShoppingListService', () => {
       } as any),
     ).resolves.toBe(saved);
     expect(managerRepos.item.save).toHaveBeenCalledWith([
-      expect.objectContaining({ shoppingListId: 8, productId: 10, checked: false }),
+      expect.objectContaining({
+        shoppingListId: 8,
+        productId: 10,
+        checked: false,
+      }),
       expect.objectContaining({ productId: 11, qtyUnit: null }),
     ]);
 
     managerRepos.shoppingList.save.mockResolvedValue({ id: 9, name: 'Empty' });
-    managerRepos.shoppingList.findOne.mockResolvedValue({ id: 9, name: 'Empty' });
+    managerRepos.shoppingList.findOne.mockResolvedValue({
+      id: 9,
+      name: 'Empty',
+    });
     await expect(service.create({ name: 'Empty' } as any)).resolves.toEqual({
       id: 9,
       name: 'Empty',
@@ -139,7 +145,9 @@ describe('ShoppingListService', () => {
     await expect(service.findAll()).resolves.toEqual([]);
     await expect(service.findOne(1)).resolves.toBe(current);
 
-    await expect(service.update(1, { name: '  Updated  ' } as any)).resolves.toBe(current);
+    await expect(
+      service.update(1, { name: '  Updated  ' } as any),
+    ).resolves.toBe(current);
     expect(current.name).toBe('Updated');
     await expect(service.update(1, {} as any)).resolves.toBe(current);
 
@@ -182,12 +190,19 @@ describe('ShoppingListService', () => {
       } as any),
     ).resolves.toBe(current);
     expect(item).toEqual(
-      expect.objectContaining({ productId: 11, qty: 4, qtyUnit: null, checked: true }),
+      expect.objectContaining({
+        productId: 11,
+        qty: 4,
+        qtyUnit: null,
+        checked: true,
+      }),
     );
 
     await expect(service.removeItem(1, 5)).resolves.toBe(current);
     expect(shoppingListItemRepo.remove).toHaveBeenCalledWith(item);
-    await expect(service.checkAll(1, { checked: false } as any)).resolves.toBe(current);
+    await expect(service.checkAll(1, { checked: false } as any)).resolves.toBe(
+      current,
+    );
     expect(shoppingListItemRepo.update).toHaveBeenCalledWith(
       { shoppingListId: 1 },
       { checked: false },
@@ -205,9 +220,9 @@ describe('ShoppingListService', () => {
       service.createItem(1, { productId: 99, qty: 1 } as any),
     ).rejects.toThrow(NotFoundException);
     productRepo.findBy.mockResolvedValue([product(1)]);
-    await expect((service as any).getProductsByIdsOrFail([1, 2])).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      (service as any).getProductsByIdsOrFail([1, 2]),
+    ).rejects.toThrow(NotFoundException);
   });
 
   it('converts checked items and removes the list when nothing remains', async () => {
@@ -239,17 +254,19 @@ describe('ShoppingListService', () => {
 
     managerRepos.item.count.mockResolvedValue(2);
     managerRepos.shoppingList.findOne.mockResolvedValue(current);
-    await expect(service.convertChecked(4, { inventoryId: 2 } as any)).resolves.toBe(current);
+    await expect(
+      service.convertChecked(4, { inventoryId: 2 } as any),
+    ).resolves.toBe(current);
 
     managerRepos.shoppingList.findOne.mockResolvedValue(null);
-    await expect(service.convertChecked(4, { inventoryId: 2 } as any)).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      service.convertChecked(4, { inventoryId: 2 } as any),
+    ).rejects.toThrow(NotFoundException);
     managerRepos.shoppingList.findOne.mockResolvedValue(current);
     managerRepos.item.find.mockResolvedValue([]);
-    await expect(service.convertChecked(4, { inventoryId: 2 } as any)).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(
+      service.convertChecked(4, { inventoryId: 2 } as any),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('manages shopping-list templates and creates lists from them', async () => {
@@ -271,7 +288,9 @@ describe('ShoppingListService', () => {
     await expect(service.findOneTemplate(3)).resolves.toBe(template);
     await expect(
       service.createTemplate({ name: '  New template ' } as any),
-    ).resolves.toEqual(expect.objectContaining({ name: 'New template', items: [] }));
+    ).resolves.toEqual(
+      expect.objectContaining({ name: 'New template', items: [] }),
+    );
     await expect(
       service.updateTemplate(3, { name: '  Renamed ' } as any),
     ).resolves.toBe(template);
@@ -292,27 +311,42 @@ describe('ShoppingListService', () => {
     );
 
     shoppingListRepo.findOne.mockResolvedValue(list({ id: 2, items: [] }));
-    await expect(service.saveTemplate(2, { name: 'Nope' } as any)).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(
+      service.saveTemplate(2, { name: 'Nope' } as any),
+    ).rejects.toThrow(BadRequestException);
     shoppingListTemplateRepo.findOne.mockResolvedValue(null);
-    await expect(service.findOneTemplate(99)).rejects.toThrow(NotFoundException);
+    await expect(service.findOneTemplate(99)).rejects.toThrow(
+      NotFoundException,
+    );
 
     managerRepos.template.findOne.mockResolvedValue(null);
     await expect(service.createFromTemplate(99, {} as any)).rejects.toThrow(
       NotFoundException,
     );
     managerRepos.template.findOne.mockResolvedValue(template);
-    managerRepos.shoppingList.save.mockResolvedValue({ id: 12, name: 'Custom' });
-    managerRepos.shoppingList.findOne.mockResolvedValue({ id: 12, name: 'Custom' });
+    managerRepos.shoppingList.save.mockResolvedValue({
+      id: 12,
+      name: 'Custom',
+    });
+    managerRepos.shoppingList.findOne.mockResolvedValue({
+      id: 12,
+      name: 'Custom',
+    });
     await expect(
       service.createFromTemplate(3, { name: ' Custom ' } as any),
     ).resolves.toEqual({ id: 12, name: 'Custom' });
     expect(managerRepos.item.save).toHaveBeenCalled();
 
-    managerRepos.template.findOne.mockResolvedValue({ id: 4, name: 'Empty', items: [] });
+    managerRepos.template.findOne.mockResolvedValue({
+      id: 4,
+      name: 'Empty',
+      items: [],
+    });
     managerRepos.shoppingList.save.mockResolvedValue({ id: 13, name: 'Empty' });
-    managerRepos.shoppingList.findOne.mockResolvedValue({ id: 13, name: 'Empty' });
+    managerRepos.shoppingList.findOne.mockResolvedValue({
+      id: 13,
+      name: 'Empty',
+    });
     await expect(service.createFromTemplate(4, {} as any)).resolves.toEqual({
       id: 13,
       name: 'Empty',

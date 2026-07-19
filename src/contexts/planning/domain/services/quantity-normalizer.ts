@@ -9,7 +9,13 @@ const VOLUME_TO_ML_FACTOR: Partial<Record<string, number>> = {
   l: 1000,
 };
 
-const PORTION_UNITS = new Set(['tranche', 'piece', 'part', 'bouteille', 'portion']);
+const PORTION_UNITS = new Set([
+  'tranche',
+  'piece',
+  'part',
+  'bouteille',
+  'portion',
+]);
 
 export type QuantityNormalizable = {
   id: number;
@@ -40,7 +46,10 @@ export class QuantityNormalizer {
     }
 
     if (qtyUnit === 'unit' || qtyUnit === 'pack') {
-      if (product.quantityNormalized == null || product.quantityNormalized <= 0) {
+      if (
+        product.quantityNormalized == null ||
+        product.quantityNormalized <= 0
+      ) {
         throw new Error(
           `Product #${product.id} has no valid quantityNormalized for unit conversion`,
         );
@@ -51,7 +60,9 @@ export class QuantityNormalizer {
 
     if (PORTION_UNITS.has(qtyUnit)) {
       if (!product.portionUnit || product.portionUnit !== qtyUnit) {
-        throw new Error(`Product #${product.id} does not support portion unit ${qtyUnit}`);
+        throw new Error(
+          `Product #${product.id} does not support portion unit ${qtyUnit}`,
+        );
       }
 
       const normalizedPerPortion =
@@ -61,7 +72,9 @@ export class QuantityNormalizer {
           : null);
 
       if (!normalizedPerPortion || normalizedPerPortion <= 0) {
-        throw new Error(`Product #${product.id} has no valid portionQuantityNormalized`);
+        throw new Error(
+          `Product #${product.id} has no valid portionQuantityNormalized`,
+        );
       }
 
       return qty * normalizedPerPortion;
@@ -88,7 +101,11 @@ export class QuantityNormalizer {
   }
 
   static defaultInputUnit(quantityUnit: string | null): string {
-    if (quantityUnit === 'mg' || quantityUnit === 'g' || quantityUnit === 'kg') {
+    if (
+      quantityUnit === 'mg' ||
+      quantityUnit === 'g' ||
+      quantityUnit === 'kg'
+    ) {
       return 'g';
     }
 

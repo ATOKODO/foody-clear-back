@@ -42,10 +42,14 @@ describe('CategoryService', () => {
     repo.find.mockResolvedValue([category]);
     repo.findOne.mockResolvedValue(category);
     repo.delete.mockResolvedValue({ affected: 1 });
-    await expect(service.create({ name: 'Fruit' } as any)).resolves.toBe(category);
+    await expect(service.create({ name: 'Fruit' } as any)).resolves.toBe(
+      category,
+    );
     await expect(service.findAll()).resolves.toEqual([category]);
     await expect(service.findOne(1)).resolves.toBe(category);
-    await expect(service.update(1, { name: 'Berries' } as any)).resolves.toBe(category);
+    await expect(service.update(1, { name: 'Berries' } as any)).resolves.toBe(
+      category,
+    );
     expect(category.name).toBe('Berries');
     await expect(service.remove(1)).resolves.toBeUndefined();
     repo.findOne.mockResolvedValue(null);

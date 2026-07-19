@@ -34,7 +34,10 @@ export class GetInputMonthUseCase {
 export class SetManualTemplateUseCase {
   constructor(private readonly commands: InputDayCommandsPort) {}
 
-  execute(dateLocal: string, dto: Parameters<InputDayCommandsPort['setTemplate']>[1]) {
+  execute(
+    dateLocal: string,
+    dto: Parameters<InputDayCommandsPort['setTemplate']>[1],
+  ) {
     return this.commands.setTemplate(dateLocal, dto);
   }
 }
@@ -54,7 +57,10 @@ export class ConvertTemplateItemUseCase {
 export class CreateInputDayItemUseCase {
   constructor(private readonly commands: InputDayCommandsPort) {}
 
-  execute(dateLocal: string, dto: Parameters<InputDayCommandsPort['createItem']>[1]) {
+  execute(
+    dateLocal: string,
+    dto: Parameters<InputDayCommandsPort['createItem']>[1],
+  ) {
     return this.commands.createItem(dateLocal, dto);
   }
 }
@@ -62,7 +68,10 @@ export class CreateInputDayItemUseCase {
 export class CreateInputDayItemsUseCase {
   constructor(private readonly commands: InputDayCommandsPort) {}
 
-  execute(dateLocal: string, dto: Parameters<InputDayCommandsPort['createItems']>[1]) {
+  execute(
+    dateLocal: string,
+    dto: Parameters<InputDayCommandsPort['createItems']>[1],
+  ) {
     return this.commands.createItems(dateLocal, dto);
   }
 }

@@ -23,7 +23,11 @@ import { ProductPricingService } from './product-pricing.service';
     ]),
   ],
   controllers: [ProductController],
-  providers: [ProductService, ProductPricingService, ProductPriceBootstrapService],
+  providers: [
+    ProductService,
+    ProductPricingService,
+    ProductPriceBootstrapService,
+  ],
   exports: [ProductPricingService],
 })
 export class ProductModule {}

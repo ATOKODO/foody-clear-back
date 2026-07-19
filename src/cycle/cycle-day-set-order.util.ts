@@ -4,12 +4,18 @@ import { Cycle } from './entities/cycle.entity';
 
 export const CYCLE_DEFAULT_DAY_SET_ID = 0;
 
-export function extractAssignedDaySetIds(daySetOrder: number[] | null | undefined): number[] {
+export function extractAssignedDaySetIds(
+  daySetOrder: number[] | null | undefined,
+): number[] {
   const assignedIds: number[] = [];
   const seen = new Set<number>();
 
   (daySetOrder ?? []).forEach((id) => {
-    if (!Number.isInteger(id) || id <= CYCLE_DEFAULT_DAY_SET_ID || seen.has(id)) {
+    if (
+      !Number.isInteger(id) ||
+      id <= CYCLE_DEFAULT_DAY_SET_ID ||
+      seen.has(id)
+    ) {
       return;
     }
 
@@ -41,7 +47,11 @@ export function normalizeDaySetTimeline(
   const timeline = Array.isArray(daySetOrder)
     ? daySetOrder
         .slice(0, normalizedDuration)
-        .map((value) => (Number.isInteger(value) && value > 0 ? value : CYCLE_DEFAULT_DAY_SET_ID))
+        .map((value) =>
+          Number.isInteger(value) && value > 0
+            ? value
+            : CYCLE_DEFAULT_DAY_SET_ID,
+        )
     : [];
 
   while (timeline.length < normalizedDuration) {
@@ -52,7 +62,14 @@ export function normalizeDaySetTimeline(
 }
 
 export function resolveCycleDaySetTimeline(
-  cycle: Pick<Cycle, 'daySetOrder' | 'daySets' | 'durationDays' | 'durationCount' | 'durationType'>,
+  cycle: Pick<
+    Cycle,
+    | 'daySetOrder'
+    | 'daySets'
+    | 'durationDays'
+    | 'durationCount'
+    | 'durationType'
+  >,
 ): number[] {
   const rawTimeline =
     Array.isArray(cycle.daySetOrder) && cycle.daySetOrder.length > 0
@@ -62,7 +79,10 @@ export function resolveCycleDaySetTimeline(
   return normalizeDaySetTimeline(rawTimeline, resolveCycleDurationDays(cycle));
 }
 
-export function getOrderedCycleDaySets(daySets: DaySet[], daySetOrder: number[] | null | undefined): DaySet[] {
+export function getOrderedCycleDaySets(
+  daySets: DaySet[],
+  daySetOrder: number[] | null | undefined,
+): DaySet[] {
   const daySetById = new Map(daySets.map((daySet) => [daySet.id, daySet]));
 
   return extractAssignedDaySetIds(daySetOrder)

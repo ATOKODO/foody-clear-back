@@ -1,12 +1,18 @@
 export const CYCLE_DEFAULT_DAY_SET_ID = 0;
 
 export class CycleTimelinePolicy {
-  static extractAssignedDaySetIds(daySetOrder: number[] | null | undefined): number[] {
+  static extractAssignedDaySetIds(
+    daySetOrder: number[] | null | undefined,
+  ): number[] {
     const assignedIds: number[] = [];
     const seen = new Set<number>();
 
     (daySetOrder ?? []).forEach((value) => {
-      if (!Number.isInteger(value) || value <= CYCLE_DEFAULT_DAY_SET_ID || seen.has(value)) {
+      if (
+        !Number.isInteger(value) ||
+        value <= CYCLE_DEFAULT_DAY_SET_ID ||
+        seen.has(value)
+      ) {
         return;
       }
 
@@ -27,7 +33,9 @@ export class CycleTimelinePolicy {
 
     return daySetOrder
       .slice(durationDays)
-      .some((value) => Number.isInteger(value) && value > CYCLE_DEFAULT_DAY_SET_ID);
+      .some(
+        (value) => Number.isInteger(value) && value > CYCLE_DEFAULT_DAY_SET_ID,
+      );
   }
 
   static normalizeDaySetTimeline(
@@ -39,7 +47,9 @@ export class CycleTimelinePolicy {
       ? daySetOrder
           .slice(0, normalizedDuration)
           .map((value) =>
-            Number.isInteger(value) && value > 0 ? value : CYCLE_DEFAULT_DAY_SET_ID,
+            Number.isInteger(value) && value > 0
+              ? value
+              : CYCLE_DEFAULT_DAY_SET_ID,
           )
       : [];
 
@@ -50,7 +60,10 @@ export class CycleTimelinePolicy {
     return timeline;
   }
 
-  static resolveActiveDaySetId(daySetOrder: number[] | null | undefined, dayIndex: number): number {
+  static resolveActiveDaySetId(
+    daySetOrder: number[] | null | undefined,
+    dayIndex: number,
+  ): number {
     if (dayIndex < 0) {
       return CYCLE_DEFAULT_DAY_SET_ID;
     }

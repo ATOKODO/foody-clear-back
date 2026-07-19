@@ -42,10 +42,14 @@ describe('TagService', () => {
     repo.find.mockResolvedValue([tag]);
     repo.findOne.mockResolvedValue(tag);
     repo.delete.mockResolvedValue({ affected: 1 });
-    await expect(service.create({ name: 'Vegetarian' } as any)).resolves.toBe(tag);
+    await expect(service.create({ name: 'Vegetarian' } as any)).resolves.toBe(
+      tag,
+    );
     await expect(service.findAll()).resolves.toEqual([tag]);
     await expect(service.findOne(1)).resolves.toBe(tag);
-    await expect(service.update(1, { name: 'Vegan' } as any)).resolves.toBe(tag);
+    await expect(service.update(1, { name: 'Vegan' } as any)).resolves.toBe(
+      tag,
+    );
     expect(tag.name).toBe('Vegan');
     await expect(service.remove(1)).resolves.toBeUndefined();
     repo.findOne.mockResolvedValue(null);

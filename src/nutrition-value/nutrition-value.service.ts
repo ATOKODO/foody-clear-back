@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Product } from '../product/entities/product.entity';
@@ -29,15 +33,22 @@ export class NutritionValueService {
     private readonly productRepo: Repository<Product>,
   ) {}
 
-  async create(createNutritionValueDto: CreateNutritionValueDto): Promise<NutritionValue> {
+  async create(
+    createNutritionValueDto: CreateNutritionValueDto,
+  ): Promise<NutritionValue> {
     const product = await this.productRepo.findOne({
       where: { id: createNutritionValueDto.productId },
     });
     if (!product) {
-      throw new NotFoundException(`Product with id ${createNutritionValueDto.productId} not found`);
+      throw new NotFoundException(
+        `Product with id ${createNutritionValueDto.productId} not found`,
+      );
     }
 
-    this.assertUnitMatchesKey(createNutritionValueDto.nutritionKey, createNutritionValueDto.unit);
+    this.assertUnitMatchesKey(
+      createNutritionValueDto.nutritionKey,
+      createNutritionValueDto.unit,
+    );
 
     const nv = this.nutritionRepo.create({
       nutritionKey: createNutritionValueDto.nutritionKey,
@@ -55,20 +66,29 @@ export class NutritionValueService {
   }
 
   async findOne(id: number): Promise<NutritionValue> {
-    const nv = await this.nutritionRepo.findOne({ where: { id }, relations: ['product'] });
+    const nv = await this.nutritionRepo.findOne({
+      where: { id },
+      relations: ['product'],
+    });
     if (!nv) {
       throw new NotFoundException(`NutritionValue with id ${id} not found`);
     }
     return nv;
   }
 
-  async update(id: number, updateDto: UpdateNutritionValueDto): Promise<NutritionValue> {
+  async update(
+    id: number,
+    updateDto: UpdateNutritionValueDto,
+  ): Promise<NutritionValue> {
     const nv = await this.findOne(id);
+    const { productId, ...rest } = updateDto;
 
-    if (updateDto.productId != null && updateDto.productId !== nv.product?.id) {
-      const newProduct = await this.productRepo.findOne({ where: { id: updateDto.productId } });
+    if (productId != null && productId !== nv.product?.id) {
+      const newProduct = await this.productRepo.findOne({
+        where: { id: productId },
+      });
       if (!newProduct) {
-        throw new NotFoundException(`Product with id ${updateDto.productId} not found`);
+        throw new NotFoundException(`Product with id ${productId} not found`);
       }
       nv.product = newProduct;
     }
@@ -77,7 +97,6 @@ export class NutritionValueService {
     const targetUnit = updateDto.unit ?? nv.unit;
     this.assertUnitMatchesKey(targetKey, targetUnit);
 
-    const { productId: _ignore, ...rest } = updateDto;
     Object.assign(nv, rest);
 
     return this.nutritionRepo.save(nv);
@@ -90,7 +109,10 @@ export class NutritionValueService {
     }
   }
 
-  private assertUnitMatchesKey(key: NutritionKey | null | undefined, unit: NutritionUnit | null | undefined): void {
+  private assertUnitMatchesKey(
+    key: NutritionKey | null | undefined,
+    unit: NutritionUnit | null | undefined,
+  ): void {
     if (key == null || unit == null) {
       return;
     }

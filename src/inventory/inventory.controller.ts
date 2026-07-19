@@ -1,4 +1,12 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+} from '@nestjs/common';
 import { InventoryService } from './inventory.service';
 import { CreateInventoryDto } from './dto/create-inventory.dto';
 import { UpdateInventoryDto } from './dto/update-inventory.dto';
@@ -30,7 +38,10 @@ export class InventoryController {
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() updateInventoryDto: UpdateInventoryDto) {
+  update(
+    @Param('id') id: string,
+    @Body() updateInventoryDto: UpdateInventoryDto,
+  ) {
     return this.inventoryService.update(+id, updateInventoryDto);
   }
 
@@ -47,7 +58,10 @@ export class InventoryController {
     @Param('id') id: string,
     @Body() updateInventoryProductsDto: UpdateInventoryProductsDto,
   ) {
-    return this.inventoryService.removeProducts(+id, updateInventoryProductsDto);
+    return this.inventoryService.removeProducts(
+      +id,
+      updateInventoryProductsDto,
+    );
   }
 
   @Patch(':id/products/reconcile')
@@ -55,7 +69,10 @@ export class InventoryController {
     @Param('id') id: string,
     @Body() reconcileInventoryProductsDto: ReconcileInventoryProductsDto,
   ) {
-    return this.inventoryService.reconcileProducts(+id, reconcileInventoryProductsDto);
+    return this.inventoryService.reconcileProducts(
+      +id,
+      reconcileInventoryProductsDto,
+    );
   }
 
   @Delete(':id')

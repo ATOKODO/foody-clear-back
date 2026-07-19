@@ -24,7 +24,15 @@ describe('MetaController', () => {
   });
 
   it('should return units metadata from service', () => {
-    const payload = [{ key: 'G', value: 'g', label: 'Gramme (g)', dimension: 'mass', factor: 1 }];
+    const payload = [
+      {
+        key: 'G',
+        value: 'g',
+        label: 'Gramme (g)',
+        dimension: 'mass',
+        factor: 1,
+      },
+    ];
     mockMetaService.getQuantityUnits.mockReturnValue(payload);
 
     expect(controller.getQuantityUnits()).toEqual(payload);

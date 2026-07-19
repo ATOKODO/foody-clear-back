@@ -4,10 +4,12 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { buildTypeOrmOptions } from './typeorm.config';
 
 @Module({
-    imports: [
-        TypeOrmModule.forRootAsync({
-                useFactory: (configService: ConfigService) => buildTypeOrmOptions(configService),
-                inject: [ConfigService] })
-    ]
+  imports: [
+    TypeOrmModule.forRootAsync({
+      useFactory: (configService: ConfigService) =>
+        buildTypeOrmOptions(configService),
+      inject: [ConfigService],
+    }),
+  ],
 })
 export class DatabaseModule {}

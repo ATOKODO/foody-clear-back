@@ -7,7 +7,9 @@ export class TypeOrmTransactionContext implements TransactionContext {
   constructor(readonly manager: EntityManager) {}
 }
 
-export function asTypeOrmEntityManager(context: TransactionContext): EntityManager {
+export function asTypeOrmEntityManager(
+  context: TransactionContext,
+): EntityManager {
   if (context instanceof TypeOrmTransactionContext) {
     return context.manager;
   }

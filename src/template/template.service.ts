@@ -28,7 +28,6 @@ import { MealPrepService } from 'src/meal-prep/meal-prep.service';
 
 type NutritionTotals = Record<string, number>;
 type NutritionTotalsOrStatus = Record<string, number | string>;
-type TemplateTargetSource = 'daySet' | 'none';
 
 type SlotDescriptor = {
   slotId: number | null;
@@ -445,10 +444,10 @@ export class TemplateService {
       inventoryProducts,
     );
 
-    const items = await Promise.all(
-      itemRequirements.map(async ({ item, qtyNormalized, requirements }) => {
+    const items = itemRequirements.map(
+      ({ item, qtyNormalized, requirements }) => {
         const resolvedProducts =
-          await this.mealPrepService.buildResolvedProductPayload(requirements);
+          this.mealPrepService.buildResolvedProductPayload(requirements);
         const stock = this.buildTemplateItemStock(
           requirements,
           inventories,
@@ -488,7 +487,7 @@ export class TemplateService {
         }
 
         return summary;
-      }),
+      },
     );
 
     const totalsBySlot = Array.from(slotMap.values()).map((entry) => {
@@ -609,7 +608,8 @@ export class TemplateService {
     return new Map(
       productIds.map((productId) => {
         const qtyByInventory =
-          inventoryProductsByProductId.get(productId) ?? new Map();
+          inventoryProductsByProductId.get(productId) ??
+          new Map<number, number>();
         const stockByInventory = inventories.map((inventory) => ({
           inventoryId: inventory.id,
           inventoryName: inventory.name,

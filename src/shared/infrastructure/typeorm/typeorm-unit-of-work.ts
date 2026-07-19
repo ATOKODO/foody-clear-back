@@ -7,7 +7,9 @@ import { TypeOrmTransactionContext } from './typeorm-transaction-context';
 export class TypeOrmUnitOfWork implements UnitOfWork {
   constructor(private readonly dataSource: DataSource) {}
 
-  execute<T>(work: (context: TypeOrmTransactionContext) => Promise<T>): Promise<T> {
+  execute<T>(
+    work: (context: TypeOrmTransactionContext) => Promise<T>,
+  ): Promise<T> {
     return this.dataSource.transaction((manager) =>
       work(new TypeOrmTransactionContext(manager)),
     );

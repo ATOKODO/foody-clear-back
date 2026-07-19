@@ -33,12 +33,38 @@ describe('CycleAggregate', () => {
   });
 
   it('should support day, month, and calendar helpers', () => {
-    expect(CycleAggregate.resolveDurationDays({ durationDays: 5, durationCount: 1, durationType: 'jour' })).toBe(5);
-    expect(CycleAggregate.resolveDurationDays({ durationDays: null, durationCount: 2, durationType: 'mois' })).toBe(60);
-    expect(CycleAggregate.deriveDurationPresentation(30)).toEqual({ durationDays: 30, durationCount: 1, durationType: 'mois' });
-    expect(CycleAggregate.deriveDurationPresentation(14)).toEqual({ durationDays: 14, durationCount: 2, durationType: 'semaine' });
-    expect(CycleAggregate.deriveDurationPresentation(0)).toEqual({ durationDays: 1, durationCount: 1, durationType: 'jour' });
-    expect(CycleAggregate.computeEndDateLocal('2026-01-01', 3)).toBe('2026-01-03');
+    expect(
+      CycleAggregate.resolveDurationDays({
+        durationDays: 5,
+        durationCount: 1,
+        durationType: 'jour',
+      }),
+    ).toBe(5);
+    expect(
+      CycleAggregate.resolveDurationDays({
+        durationDays: null,
+        durationCount: 2,
+        durationType: 'mois',
+      }),
+    ).toBe(60);
+    expect(CycleAggregate.deriveDurationPresentation(30)).toEqual({
+      durationDays: 30,
+      durationCount: 1,
+      durationType: 'mois',
+    });
+    expect(CycleAggregate.deriveDurationPresentation(14)).toEqual({
+      durationDays: 14,
+      durationCount: 2,
+      durationType: 'semaine',
+    });
+    expect(CycleAggregate.deriveDurationPresentation(0)).toEqual({
+      durationDays: 1,
+      durationCount: 1,
+      durationType: 'jour',
+    });
+    expect(CycleAggregate.computeEndDateLocal('2026-01-01', 3)).toBe(
+      '2026-01-03',
+    );
     expect(CycleAggregate.addDays('2026-01-01', 3)).toBe('2026-01-04');
   });
 });

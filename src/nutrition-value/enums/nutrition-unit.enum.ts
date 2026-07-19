@@ -4,4 +4,3 @@ export enum NutritionUnit {
   KCAL = 'KCAL',
   KJ = 'KJ',
 }
-

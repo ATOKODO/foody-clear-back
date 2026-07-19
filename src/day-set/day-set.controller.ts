@@ -1,4 +1,12 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+} from '@nestjs/common';
 import { DaySetService } from './day-set.service';
 import { CreateDaySetDto } from './dto/create-day-set.dto';
 import { UpdateDaySetDto } from './dto/update-day-set.dto';

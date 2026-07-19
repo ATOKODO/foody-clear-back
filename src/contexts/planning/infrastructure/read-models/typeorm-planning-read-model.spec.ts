@@ -111,25 +111,48 @@ describe('TypeOrmPlanningReadModel', () => {
   });
 
   it('reads a day, week, and month and validates local dates', async () => {
-    jest.spyOn(model as any, 'buildInputDayResponse').mockImplementation(async (dateLocal: string, timezone: string) => ({ dateLocal, timezone }));
-    await expect(model.getInputDay('2026-02-01', 'UTC')).resolves.toEqual({ dateLocal: '2026-02-01', timezone: 'UTC' });
+    jest
+      .spyOn(model as any, 'buildInputDayResponse')
+      .mockImplementation(async (dateLocal: string, timezone: string) => ({
+        dateLocal,
+        timezone,
+      }));
+    await expect(model.getInputDay('2026-02-01', 'UTC')).resolves.toEqual({
+      dateLocal: '2026-02-01',
+      timezone: 'UTC',
+    });
     await expect(model.getInputWeek('2026-02-01', 'UTC')).resolves.toEqual(
-      expect.objectContaining({ startDateLocal: '2026-02-01', endDateLocal: '2026-02-07', days: expect.any(Array) }),
+      expect.objectContaining({
+        startDateLocal: '2026-02-01',
+        endDateLocal: '2026-02-07',
+        days: expect.any(Array),
+      }),
     );
     itemQuery.getMany.mockResolvedValue([]);
     entryQuery.getMany.mockResolvedValue([]);
     assignmentQuery.getMany.mockResolvedValue([]);
     await expect(model.getInputMonth('2026-02-01', 'UTC')).resolves.toEqual(
-      expect.objectContaining({ startDateLocal: '2026-02-01', endDateLocal: '2026-02-28', days: expect.any(Array) }),
+      expect.objectContaining({
+        startDateLocal: '2026-02-01',
+        endDateLocal: '2026-02-28',
+        days: expect.any(Array),
+      }),
     );
-    await expect(model.getInputDay('invalid')).rejects.toThrow(BadRequestException);
+    await expect(model.getInputDay('invalid')).rejects.toThrow(
+      BadRequestException,
+    );
     expect((model as any).computeDayIndex('2026-02-01', '2026-02-03')).toBe(2);
-    expect(() => (model as any).validateDateLocal('2026-2-1', 'date')).toThrow(BadRequestException);
+    expect(() => (model as any).validateDateLocal('2026-2-1', 'date')).toThrow(
+      BadRequestException,
+    );
   });
 
   it('builds contexts with manual, cycle, and active day-set templates', async () => {
     const manual = { id: 9, title: 'Manual', items: [] };
-    inputDayRepo.findOne.mockResolvedValue({ dateLocal: '2026-02-01', manualTemplate: manual });
+    inputDayRepo.findOne.mockResolvedValue({
+      dateLocal: '2026-02-01',
+      manualTemplate: manual,
+    });
     assignmentQuery.getOne.mockResolvedValue(null);
     await expect(model.getDayContext('2026-02-01')).resolves.toEqual(
       expect.objectContaining({ template: manual, templateSource: 'manual' }),
@@ -145,14 +168,22 @@ describe('TypeOrmPlanningReadModel', () => {
         durationType: 'days',
         daySetOrder: [0, 0, 0, 0, 0, 0, 0],
         nutritionValues: [
-          { nutritionKey: NutritionKey.PROTEIN, amount: 100, unit: NutritionUnit.G, reference: NutritionReference.PER_100G },
+          {
+            nutritionKey: NutritionKey.PROTEIN,
+            amount: 100,
+            unit: NutritionUnit.G,
+            reference: NutritionReference.PER_100G,
+          },
         ],
         slots: [slot],
         daySets: [] as any[],
         defaultTemplate: { id: 10, title: 'Default', items: [] },
       },
     };
-    inputDayRepo.findOne.mockResolvedValue({ dateLocal: '2026-02-01', manualTemplate: null });
+    inputDayRepo.findOne.mockResolvedValue({
+      dateLocal: '2026-02-01',
+      manualTemplate: null,
+    });
     assignmentQuery.getOne.mockResolvedValue(assignment);
     const context = await model.getDayContext('2026-02-01');
     expect(context).toEqual(
@@ -164,15 +195,27 @@ describe('TypeOrmPlanningReadModel', () => {
     );
     expect(context.cycleTargets).toEqual({ proteins: 100 });
 
-    const daySet = { id: 20, title: 'Training', nutritionValues: [], slots: [slot], template: { id: 11, title: 'Day template', items: [] } };
+    const daySet = {
+      id: 20,
+      title: 'Training',
+      nutritionValues: [],
+      slots: [slot],
+      template: { id: 11, title: 'Day template', items: [] },
+    };
     assignment.cycle.daySetOrder = [20, 20, 20, 20, 20, 20, 20];
     assignment.cycle.daySets = [daySet];
     assignmentQuery.getOne.mockResolvedValue(assignment);
     const daySetContext = await model.getDayContext('2026-02-01');
-    expect(daySetContext).toEqual(expect.objectContaining({ daySet, templateSource: 'daySet' }));
+    expect(daySetContext).toEqual(
+      expect.objectContaining({ daySet, templateSource: 'daySet' }),
+    );
     expect((model as any).resolveTemplateSource(null, null, null)).toBe('none');
-    expect((model as any).resolveTemplateSource(null, daySet.template, null)).toBe('daySet');
-    expect((model as any).resolveTemplateSource({ id: 9 }, null, null)).toBe('manual');
+    expect(
+      (model as any).resolveTemplateSource(null, daySet.template, null),
+    ).toBe('daySet');
+    expect((model as any).resolveTemplateSource({ id: 9 }, null, null)).toBe(
+      'manual',
+    );
   });
 
   it('composes entered items, external entries, slots, targets, and projections', async () => {
@@ -211,7 +254,12 @@ describe('TypeOrmPlanningReadModel', () => {
     };
     const context = {
       ...baseContext,
-      assignment: { id: 3, cycle: { id: 4, title: 'Cycle' }, startDateLocal: '2026-02-01', endDateLocal: '2026-02-07' },
+      assignment: {
+        id: 3,
+        cycle: { id: 4, title: 'Cycle' },
+        startDateLocal: '2026-02-01',
+        endDateLocal: '2026-02-07',
+      },
       dayIndex: 0,
       slots: [
         {
@@ -236,18 +284,44 @@ describe('TypeOrmPlanningReadModel', () => {
     );
     expect(response).toEqual(
       expect.objectContaining({
-        items: [expect.objectContaining({ productName: 'Rice', slotKey: 'breakfast' })],
-        externalEntries: [expect.objectContaining({ name: 'Restaurant', slotKey: 'breakfast' })],
+        items: [
+          expect.objectContaining({
+            productName: 'Rice',
+            slotKey: 'breakfast',
+          }),
+        ],
+        externalEntries: [
+          expect.objectContaining({ name: 'Restaurant', slotKey: 'breakfast' }),
+        ],
         totalsMacros: expect.objectContaining({ targetSource: 'cycle' }),
-        projectedTotalsMacros: expect.objectContaining({ targetSource: 'cycle' }),
+        projectedTotalsMacros: expect.objectContaining({
+          targetSource: 'cycle',
+        }),
       }),
     );
     expect((model as any).buildExternalEntrySummary(entry)).toEqual(
-      expect.objectContaining({ dateLocal: '2026-02-01', nutritionValue: { energyKcal: 500, proteins: 20, carbs: 50, lipids: 15 } }),
+      expect.objectContaining({
+        dateLocal: '2026-02-01',
+        nutritionValue: {
+          energyKcal: 500,
+          proteins: 20,
+          carbs: 50,
+          lipids: 15,
+        },
+      }),
     );
-    expect((model as any).groupItemsByDate([item, { inputDay: null }])).toEqual(new Map([['2026-02-01', [item]]]));
-    expect((model as any).groupExternalEntriesByDate([entry, { inputDay: null }])).toEqual(new Map([['2026-02-01', [entry]]]));
-    expect((model as any).findAssignmentForDate([{ startDateLocal: '2026-01-01', endDateLocal: '2026-01-02' }], '2026-02-01')).toBeNull();
+    expect((model as any).groupItemsByDate([item, { inputDay: null }])).toEqual(
+      new Map([['2026-02-01', [item]]]),
+    );
+    expect(
+      (model as any).groupExternalEntriesByDate([entry, { inputDay: null }]),
+    ).toEqual(new Map([['2026-02-01', [entry]]]));
+    expect(
+      (model as any).findAssignmentForDate(
+        [{ startDateLocal: '2026-01-01', endDateLocal: '2026-01-02' }],
+        '2026-02-01',
+      ),
+    ).toBeNull();
   });
 
   it('builds template summaries, stock summaries, and helper values', async () => {
@@ -263,42 +337,160 @@ describe('TypeOrmPlanningReadModel', () => {
       preferredTime: '07:30:00',
     };
     const template = { id: 7, title: 'Template', items: [templateItem] };
-    mealPrepService.resolveTemplateItemRequirements.mockResolvedValue(new Map([[1, { product, qtyNormalized: 2 }]]));
-    mealPrepService.buildResolvedProductPayload.mockResolvedValue([{ productId: 1, productName: 'Rice', qty: 2, qtyUnit: 'g', qtyNormalized: 2, product }]);
-    mealPrepService.buildAggregateAvailability.mockResolvedValue({
-      stockAvailability: { enoughStock: true, totalAvailableNormalized: 5, requestedQtyNormalized: 2 },
-      stockByInventory: [{ inventoryId: 1, inventoryName: 'Home', qtyAvailableNormalized: 5, enoughStock: true }],
-    });
-    await expect((model as any).buildInputDayTemplateItems(template, [{ id: 90, templateItemId: 8 }])).resolves.toEqual([
-      expect.objectContaining({ id: 8, status: 'converted', convertedItemId: 90, productName: 'Rice' }),
+    mealPrepService.resolveTemplateItemRequirements.mockResolvedValue(
+      new Map([[1, { product, qtyNormalized: 2 }]]),
+    );
+    mealPrepService.buildResolvedProductPayload.mockReturnValue([
+      {
+        productId: 1,
+        productName: 'Rice',
+        qty: 2,
+        qtyUnit: 'g',
+        qtyNormalized: 2,
+        product,
+      },
     ]);
-    await expect((model as any).buildInputDayTemplateItems(null, [])).resolves.toEqual([]);
-    templateRepo.findOne.mockResolvedValue({ ...template, items: [templateItem] });
-    await expect((model as any).loadTemplateItems({ id: 7, items: [{ product: null }] })).resolves.toEqual(expect.objectContaining({ id: 7 }));
-    await expect((model as any).loadTemplateItems(template)).resolves.toBe(template);
+    mealPrepService.buildAggregateAvailability.mockResolvedValue({
+      stockAvailability: {
+        enoughStock: true,
+        totalAvailableNormalized: 5,
+        requestedQtyNormalized: 2,
+      },
+      stockByInventory: [
+        {
+          inventoryId: 1,
+          inventoryName: 'Home',
+          qtyAvailableNormalized: 5,
+          enoughStock: true,
+        },
+      ],
+    });
+    await expect(
+      (model as any).buildInputDayTemplateItems(template, [
+        { id: 90, templateItemId: 8 },
+      ]),
+    ).resolves.toEqual([
+      expect.objectContaining({
+        id: 8,
+        status: 'converted',
+        convertedItemId: 90,
+        productName: 'Rice',
+      }),
+    ]);
+    mealPrepService.buildAggregateAvailability.mockClear();
+    await expect(
+      (model as any).buildInputDayTemplateItems(template, [], {
+        includeStock: false,
+      }),
+    ).resolves.toEqual([
+      expect.objectContaining({
+        stockAvailability: {
+          enoughStock: false,
+          totalAvailableNormalized: 0,
+          requestedQtyNormalized: 2,
+        },
+        stockByInventory: [],
+      }),
+    ]);
+    expect(mealPrepService.buildAggregateAvailability).not.toHaveBeenCalled();
+    await expect(
+      (model as any).buildInputDayTemplateItems(null, []),
+    ).resolves.toEqual([]);
+    templateRepo.findOne.mockResolvedValue({
+      ...template,
+      items: [templateItem],
+    });
+    await expect(
+      (model as any).loadTemplateItems({ id: 7, items: [{ product: null }] }),
+    ).resolves.toEqual(expect.objectContaining({ id: 7 }));
+    await expect((model as any).loadTemplateItems(template)).resolves.toBe(
+      template,
+    );
 
-    expect((model as any).buildEmptyAvailability(1, [{ inventoryId: 2, inventoryName: 'Office' }])).toEqual({
+    expect(
+      (model as any).buildEmptyAvailability(1, [
+        { inventoryId: 2, inventoryName: 'Office' },
+      ]),
+    ).toEqual({
       productId: 1,
       totalAvailableNormalized: 0,
-      stockByInventory: [{ inventoryId: 2, inventoryName: 'Office', qtyAvailableNormalized: 0 }],
+      stockByInventory: [
+        { inventoryId: 2, inventoryName: 'Office', qtyAvailableNormalized: 0 },
+      ],
     });
-    expect((model as any).buildTemplateStockSummary(2, {
-      productId: 1,
-      totalAvailableNormalized: 3.456,
-      stockByInventory: [{ inventoryId: 1, inventoryName: 'Home', qtyAvailableNormalized: 3 }],
-    })).toEqual(expect.objectContaining({ stockAvailability: expect.objectContaining({ enoughStock: true, totalAvailableNormalized: 3.46 }) }));
-    expect((model as any).computeResolvedRequirementsNutritionValue(new Map([[1, { product, qtyNormalized: 2 }]])).proteins).toBe(0.16);
-    expect((model as any).buildSlotDescriptor(slot)).toEqual(expect.objectContaining({ slotKey: 'breakfast', nutritionValue: null }));
+    expect(
+      (model as any).buildTemplateStockSummary(2, {
+        productId: 1,
+        totalAvailableNormalized: 3.456,
+        stockByInventory: [
+          { inventoryId: 1, inventoryName: 'Home', qtyAvailableNormalized: 3 },
+        ],
+      }),
+    ).toEqual(
+      expect.objectContaining({
+        stockAvailability: expect.objectContaining({
+          enoughStock: true,
+          totalAvailableNormalized: 3.46,
+        }),
+      }),
+    );
+    expect(
+      (model as any).computeResolvedRequirementsNutritionValue(
+        new Map([[1, { product, qtyNormalized: 2 }]]),
+      ).proteins,
+    ).toBe(0.16);
+    expect((model as any).buildSlotDescriptor(slot)).toEqual(
+      expect.objectContaining({ slotKey: 'breakfast', nutritionValue: null }),
+    );
     expect((model as any).resolveCycleTargets(null)).toBeNull();
-    expect((model as any).resolveDayTargets({ daySet: null, cycleTargets: { proteins: 1 } }, null)).toEqual({ proteins: 1 });
-    expect((model as any).resolveDayTargetSource({ daySet: null, assignment: {} })).toBe('cycle');
-    expect((model as any).resolveStoredQtyNormalized({ product, qty: 2, qtyUnit: ProductQuantityInputUnit.G, qtyNormalized: null })).toBe(2);
-    expect((model as any).resolveStoredTemplateQtyNormalized({ product: null, qty: 2, qtyNormalized: null })).toBe(2);
-    expect((model as any).resolveOccurredAt({ occurredAt: null, insertedAt: new Date('2026-01-01') })).toEqual(new Date('2026-01-01'));
-    expect((model as any).resolveStoredSlotKey({ slot: null, slotKey: ' breakfast ' })).toBe('breakfast');
-    expect((model as any).resolveStoredTemplateSlotKey({ slot: null, slotKey: ' ' })).toBeNull();
-    expect((model as any).resolveStoredExternalSlotKey({ slot: { key: 'lunch' }, slotKey: 'old' })).toBe('lunch');
-    expect((model as any).resolveDateToIsoString('2026-01-01' as any)).toBe('2026-01-01');
+    expect(
+      (model as any).resolveDayTargets(
+        { daySet: null, cycleTargets: { proteins: 1 } },
+        null,
+      ),
+    ).toEqual({ proteins: 1 });
+    expect(
+      (model as any).resolveDayTargetSource({ daySet: null, assignment: {} }),
+    ).toBe('cycle');
+    expect(
+      (model as any).resolveStoredQtyNormalized({
+        product,
+        qty: 2,
+        qtyUnit: ProductQuantityInputUnit.G,
+        qtyNormalized: null,
+      }),
+    ).toBe(2);
+    expect(
+      (model as any).resolveStoredTemplateQtyNormalized({
+        product: null,
+        qty: 2,
+        qtyNormalized: null,
+      }),
+    ).toBe(2);
+    expect(
+      (model as any).resolveOccurredAt({
+        occurredAt: null,
+        insertedAt: new Date('2026-01-01'),
+      }),
+    ).toEqual(new Date('2026-01-01'));
+    expect(
+      (model as any).resolveStoredSlotKey({
+        slot: null,
+        slotKey: ' breakfast ',
+      }),
+    ).toBe('breakfast');
+    expect(
+      (model as any).resolveStoredTemplateSlotKey({ slot: null, slotKey: ' ' }),
+    ).toBeNull();
+    expect(
+      (model as any).resolveStoredExternalSlotKey({
+        slot: { key: 'lunch' },
+        slotKey: 'old',
+      }),
+    ).toBe('lunch');
+    expect((model as any).resolveDateToIsoString('2026-01-01' as any)).toBe(
+      '2026-01-01',
+    );
     expect((model as any).roundNumber(1.236)).toBe(1.24);
   });
 });

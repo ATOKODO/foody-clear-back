@@ -1,4 +1,12 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+} from '@nestjs/common';
 import { ShoppingListService } from './shopping-list.service';
 import { CreateShoppingListDto } from './dto/create-shopping-list.dto';
 import { UpdateShoppingListDto } from './dto/update-shopping-list.dto';
@@ -30,7 +38,10 @@ export class ShoppingListController {
   }
 
   @Patch('templates/:id')
-  updateTemplate(@Param('id') id: string, @Body() dto: UpdateShoppingListTemplateDto) {
+  updateTemplate(
+    @Param('id') id: string,
+    @Body() dto: UpdateShoppingListTemplateDto,
+  ) {
     return this.shoppingListService.updateTemplate(+id, dto);
   }
 
@@ -40,7 +51,10 @@ export class ShoppingListController {
   }
 
   @Post('templates/:id/create-list')
-  createFromTemplate(@Param('id') id: string, @Body() dto: CreateShoppingListFromTemplateDto) {
+  createFromTemplate(
+    @Param('id') id: string,
+    @Body() dto: CreateShoppingListFromTemplateDto,
+  ) {
     return this.shoppingListService.createFromTemplate(+id, dto);
   }
 
@@ -94,12 +108,18 @@ export class ShoppingListController {
   }
 
   @Post(':id/convert-checked')
-  convertChecked(@Param('id') id: string, @Body() dto: ConvertShoppingListItemsDto) {
+  convertChecked(
+    @Param('id') id: string,
+    @Body() dto: ConvertShoppingListItemsDto,
+  ) {
     return this.shoppingListService.convertChecked(+id, dto);
   }
 
   @Post(':id/save-template')
-  saveTemplate(@Param('id') id: string, @Body() dto: CreateShoppingListTemplateDto) {
+  saveTemplate(
+    @Param('id') id: string,
+    @Body() dto: CreateShoppingListTemplateDto,
+  ) {
     return this.shoppingListService.saveTemplate(+id, dto);
   }
 }

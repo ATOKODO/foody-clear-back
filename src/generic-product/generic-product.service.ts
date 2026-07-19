@@ -7,12 +7,10 @@ import { GenericProduct } from './entities/generic-product.entity';
 
 @Injectable()
 export class GenericProductService {
-
   constructor(
     @InjectRepository(GenericProduct)
     private readonly genericProductRepo: Repository<GenericProduct>,
   ) {}
-
 
   async create(dto: CreateGenericProductDto): Promise<GenericProduct> {
     const gp = this.genericProductRepo.create(dto);
@@ -25,11 +23,15 @@ export class GenericProductService {
 
   async findOne(id: number): Promise<GenericProduct> {
     const gp = await this.genericProductRepo.findOne({ where: { id } });
-    if (!gp) throw new NotFoundException(`GenericProduct with id ${id} not found`);
+    if (!gp)
+      throw new NotFoundException(`GenericProduct with id ${id} not found`);
     return gp;
   }
 
-  async update(id: number, dto: UpdateGenericProductDto): Promise<GenericProduct> {
+  async update(
+    id: number,
+    dto: UpdateGenericProductDto,
+  ): Promise<GenericProduct> {
     const gp = await this.findOne(id);
     Object.assign(gp, dto);
     return this.genericProductRepo.save(gp);

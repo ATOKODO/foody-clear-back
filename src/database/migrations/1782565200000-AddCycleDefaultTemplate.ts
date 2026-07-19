@@ -28,7 +28,9 @@ export class AddCycleDefaultTemplate1782565200000 implements MigrationInterface 
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_cycle_default_template"`);
+    await queryRunner.query(
+      `DROP INDEX IF EXISTS "IDX_cycle_default_template"`,
+    );
     await queryRunner.query(
       `ALTER TABLE "cycle" DROP CONSTRAINT IF EXISTS "FK_cycle_default_template"`,
     );

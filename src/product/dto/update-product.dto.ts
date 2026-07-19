@@ -74,4 +74,3 @@ export class UpdateProductDto extends PartialType(CreateProductDto) {
   @Type(() => UpdateProductNutritionValueDto)
   nutritionValuesUpdated?: UpdateProductNutritionValueDto[];
 }
-

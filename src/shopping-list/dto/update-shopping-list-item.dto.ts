@@ -1,4 +1,11 @@
-import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  Min,
+} from 'class-validator';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 
 export class UpdateShoppingListItemDto {

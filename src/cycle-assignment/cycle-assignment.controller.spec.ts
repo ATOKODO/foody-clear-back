@@ -43,14 +43,14 @@ describe('CycleAssignmentController', () => {
     expect(controller).toBeDefined();
   });
 
-  it('calls findAll when no query range is provided', () => {
-    controller.findAll();
+  it('calls findAll when no query range is provided', async () => {
+    await controller.findAll();
     expect(cycleAssignmentService.findAll).toHaveBeenCalled();
     expect(cycleAssignmentService.getAssignmentsInRange).not.toHaveBeenCalled();
   });
 
-  it('calls getAssignmentsInRange when both from and to are provided', () => {
-    controller.findAll('2026-02-01', '2026-02-10');
+  it('calls getAssignmentsInRange when both from and to are provided', async () => {
+    await controller.findAll('2026-02-01', '2026-02-10');
     expect(cycleAssignmentService.getAssignmentsInRange).toHaveBeenCalledWith(
       '2026-02-01',
       '2026-02-10',

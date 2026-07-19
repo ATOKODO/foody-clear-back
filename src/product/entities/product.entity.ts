@@ -32,14 +32,20 @@ export class Product {
   @Column({ nullable: true })
   barcode: string;
 
-  @ManyToOne(() => Category, (category) => category.products, { eager: true, nullable: true })
+  @ManyToOne(() => Category, (category) => category.products, {
+    eager: true,
+    nullable: true,
+  })
   category: Category | null;
 
   @ManyToMany(() => Tag, { cascade: true, eager: true })
   @JoinTable()
   tags: Tag[];
 
-  @ManyToOne(() => GenericProduct, (generic) => generic.products, { nullable: true, eager: true })
+  @ManyToOne(() => GenericProduct, (generic) => generic.products, {
+    nullable: true,
+    eager: true,
+  })
   genericProduct: GenericProduct | null;
 
   @Column({ type: 'enum', enum: ProductUnitType, nullable: true })
@@ -75,16 +81,24 @@ export class Product {
   @Column({ type: 'text', nullable: true })
   memo: string;
 
-  @OneToMany(() => NutritionValue, (nv) => nv.product, { cascade: true, eager: true })
+  @OneToMany(() => NutritionValue, (nv) => nv.product, {
+    cascade: true,
+    eager: true,
+  })
   nutritionValues: NutritionValue[];
 
-  @OneToMany(() => InventoryProduct, (inventoryProduct) => inventoryProduct.product)
+  @OneToMany(
+    () => InventoryProduct,
+    (inventoryProduct) => inventoryProduct.product,
+  )
   inventoryProducts?: InventoryProduct[];
 
   @OneToMany(() => ProductPriceVersion, (priceVersion) => priceVersion.product)
   priceVersions?: ProductPriceVersion[];
 
-  @OneToMany(() => InventoryPurchaseEvent, (purchaseEvent) => purchaseEvent.product)
+  @OneToMany(
+    () => InventoryPurchaseEvent,
+    (purchaseEvent) => purchaseEvent.product,
+  )
   purchaseEvents?: InventoryPurchaseEvent[];
 }
-

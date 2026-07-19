@@ -277,14 +277,14 @@ export class ProductService {
     updateProductDto: UpdateProductDto,
   ): void {
     const {
-      tagIdsToAdd,
-      tagIdsToRemove,
-      clearCategory,
-      categoryId,
-      nutritionValuesUpdated,
-      price,
-      priceUnit,
-      priceEffectiveFrom,
+      tagIdsToAdd: _tagIdsToAdd,
+      tagIdsToRemove: _tagIdsToRemove,
+      clearCategory: _clearCategory,
+      categoryId: _categoryId,
+      nutritionValuesUpdated: _nutritionValuesUpdated,
+      price: _price,
+      priceUnit: _priceUnit,
+      priceEffectiveFrom: _priceEffectiveFrom,
       ...simpleUpdates
     } = updateProductDto;
 

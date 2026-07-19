@@ -201,7 +201,7 @@ export class ShoppingListService {
 
       await manager.getRepository(ShoppingListItem).delete({
         shoppingListId: id,
-        id: items.map((item) => item.id) as any,
+        id: In(items.map((item) => item.id)),
       });
 
       const remaining = await manager

@@ -80,10 +80,21 @@ describe('DaySetService', () => {
     const daySetRepo = (service as any).daySetRepo;
     const slotRepo = (service as any).slotRepo;
     const templateRepo = (service as any).templateRepo;
-    const slots = [{ id: 1, sortOrder: 1 }, { id: 2, sortOrder: 2 }];
+    const slots = [
+      { id: 1, sortOrder: 1 },
+      { id: 2, sortOrder: 2 },
+    ];
     const template = { id: 4, items: [] };
-    const daySet = { id: 2, title: 'Training', slots: [], template: null, templateId: null };
-    slotRepo.find.mockResolvedValueOnce(slots).mockResolvedValueOnce([slots[0]]);
+    const daySet = {
+      id: 2,
+      title: 'Training',
+      slots: [],
+      template: null,
+      templateId: null,
+    };
+    slotRepo.find
+      .mockResolvedValueOnce(slots)
+      .mockResolvedValueOnce([slots[0]]);
     templateRepo.findOne.mockResolvedValue(template);
     daySetRepo.create.mockReturnValue(daySet);
     daySetRepo.save.mockResolvedValue(daySet);
@@ -91,11 +102,21 @@ describe('DaySetService', () => {
     daySetRepo.findOne.mockResolvedValue(daySet);
     daySetRepo.delete.mockResolvedValue({ affected: 1 });
     await expect(
-      service.create({ title: 'Training', slotIds: [1, 2], templateId: 4 } as any),
+      service.create({
+        title: 'Training',
+        slotIds: [1, 2],
+        templateId: 4,
+      } as any),
     ).resolves.toBe(daySet);
     await expect(service.findAll()).resolves.toEqual([daySet]);
     await expect(service.findOne(2)).resolves.toBe(daySet);
-    await expect(service.update(2, { title: 'Updated', slotIds: [1], templateId: null } as any)).resolves.toBe(daySet);
+    await expect(
+      service.update(2, {
+        title: 'Updated',
+        slotIds: [1],
+        templateId: null,
+      } as any),
+    ).resolves.toBe(daySet);
     expect(daySet.templateId).toBeNull();
     await expect(service.remove(2)).resolves.toBeUndefined();
     daySetRepo.findOne.mockResolvedValue(null);
@@ -103,8 +124,12 @@ describe('DaySetService', () => {
     daySetRepo.delete.mockResolvedValue({ affected: 0 });
     await expect(service.remove(99)).rejects.toThrow();
     slotRepo.find.mockResolvedValue([{ id: 1 }]);
-    await expect(service.create({ title: 'Missing', slotIds: [1, 2] } as any)).rejects.toThrow();
+    await expect(
+      service.create({ title: 'Missing', slotIds: [1, 2] } as any),
+    ).rejects.toThrow();
     templateRepo.findOne.mockResolvedValue(null);
-    await expect(service.create({ title: 'Missing', templateId: 99 } as any)).rejects.toThrow();
+    await expect(
+      service.create({ title: 'Missing', templateId: 99 } as any),
+    ).rejects.toThrow();
   });
 });

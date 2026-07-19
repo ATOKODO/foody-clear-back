@@ -14,18 +14,32 @@ describe('TypeOrmCatalogProductAdapter', () => {
       portionUnit: 'tranche',
       portionQuantityNormalized: 25,
       nutritionValues: [
-        { id: 2, nutritionKey: 'PROTEIN', amount: 8, unit: 'G', reference: 'PER_100G' },
+        {
+          id: 2,
+          nutritionKey: 'PROTEIN',
+          amount: 8,
+          unit: 'G',
+          reference: 'PER_100G',
+        },
       ],
     };
     const defaultRepo = { findOne: jest.fn().mockResolvedValue(product) };
     const adapter = new TypeOrmCatalogProductAdapter(defaultRepo as never);
     await expect(adapter.findById(1)).resolves.toEqual(
-      expect.objectContaining({ id: 1, name: 'Rice', nutritionValues: [expect.objectContaining({ id: 2 })] }),
+      expect.objectContaining({
+        id: 1,
+        name: 'Rice',
+        nutritionValues: [expect.objectContaining({ id: 2 })],
+      }),
     );
 
     const transactionRepo = { findOne: jest.fn().mockResolvedValue(product) };
-    const manager = { getRepository: jest.fn().mockReturnValue(transactionRepo) };
-    await expect(adapter.findById(1, new TypeOrmTransactionContext(manager as never))).resolves.toEqual(
+    const manager = {
+      getRepository: jest.fn().mockReturnValue(transactionRepo),
+    };
+    await expect(
+      adapter.findById(1, new TypeOrmTransactionContext(manager as never)),
+    ).resolves.toEqual(
       expect.objectContaining({ id: 1, quantityNormalized: 100 }),
     );
     expect(manager.getRepository).toHaveBeenCalledWith(Product);

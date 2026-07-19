@@ -10,13 +10,18 @@ export interface CycleDurationPresentation {
   durationType: CycleDurationType;
 }
 
-export function resolveCycleDurationDays(cycle: Pick<Cycle, 'durationDays' | 'durationCount' | 'durationType'>): number {
+export function resolveCycleDurationDays(
+  cycle: Pick<Cycle, 'durationDays' | 'durationCount' | 'durationType'>,
+): number {
   const directDuration = Number(cycle.durationDays);
   if (Number.isInteger(directDuration) && directDuration >= 1) {
     return directDuration;
   }
 
-  const durationCount = Math.max(1, Math.trunc(Number(cycle.durationCount) || 0));
+  const durationCount = Math.max(
+    1,
+    Math.trunc(Number(cycle.durationCount) || 0),
+  );
 
   switch (cycle.durationType) {
     case CycleDurationType.SEMAINE:
@@ -29,8 +34,13 @@ export function resolveCycleDurationDays(cycle: Pick<Cycle, 'durationDays' | 'du
   }
 }
 
-export function deriveCycleDurationPresentation(durationDays: number): CycleDurationPresentation {
-  const normalizedDurationDays = Math.max(1, Math.trunc(Number(durationDays) || 0));
+export function deriveCycleDurationPresentation(
+  durationDays: number,
+): CycleDurationPresentation {
+  const normalizedDurationDays = Math.max(
+    1,
+    Math.trunc(Number(durationDays) || 0),
+  );
 
   if (normalizedDurationDays % DAYS_PER_MONTH_FALLBACK === 0) {
     return {
@@ -65,7 +75,10 @@ export function normalizeCycleDurationFields<
   };
 }
 
-export function computeCycleEndDateLocal(startDateLocal: string, durationDays: number): string {
+export function computeCycleEndDateLocal(
+  startDateLocal: string,
+  durationDays: number,
+): string {
   return (
     DateTime.fromISO(startDateLocal)
       .startOf('day')
@@ -76,9 +89,7 @@ export function computeCycleEndDateLocal(startDateLocal: string, durationDays: n
 
 export function addDaysToDateLocal(dateLocal: string, days: number): string {
   return (
-    DateTime.fromISO(dateLocal)
-      .startOf('day')
-      .plus({ days })
-      .toISODate() ?? dateLocal
+    DateTime.fromISO(dateLocal).startOf('day').plus({ days }).toISODate() ??
+    dateLocal
   );
 }

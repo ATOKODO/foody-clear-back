@@ -1,4 +1,12 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+} from '@nestjs/common';
 import { GenericProductService } from './generic-product.service';
 import { CreateGenericProductDto } from './dto/create-generic-product.dto';
 import { UpdateGenericProductDto } from './dto/update-generic-product.dto';
@@ -23,7 +31,10 @@ export class GenericProductController {
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() updateGenericProductDto: UpdateGenericProductDto) {
+  update(
+    @Param('id') id: string,
+    @Body() updateGenericProductDto: UpdateGenericProductDto,
+  ) {
     return this.genericProductService.update(+id, updateGenericProductDto);
   }
 

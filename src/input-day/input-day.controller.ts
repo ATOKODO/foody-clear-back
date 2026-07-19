@@ -57,12 +57,18 @@ export class InputDayController {
   }
 
   @Get('month/:dateLocal')
-  getInputMonth(@Param('dateLocal') dateLocal: string, @Query('timezone') timezone?: string) {
+  getInputMonth(
+    @Param('dateLocal') dateLocal: string,
+    @Query('timezone') timezone?: string,
+  ) {
     return this.getInputMonthUseCase.execute(dateLocal, timezone ?? 'UTC');
   }
 
   @Get(':dateLocal')
-  getInputDay(@Param('dateLocal') dateLocal: string, @Query('timezone') timezone?: string) {
+  getInputDay(
+    @Param('dateLocal') dateLocal: string,
+    @Query('timezone') timezone?: string,
+  ) {
     return this.getInputDayUseCase.execute(dateLocal, timezone ?? 'UTC');
   }
 
@@ -80,7 +86,11 @@ export class InputDayController {
     @Param('entryId') entryId: string,
     @Body() dto: UpdateExternalMealEntryDto,
   ) {
-    return this.updateExternalMealEntryUseCase.execute(dateLocal, +entryId, dto);
+    return this.updateExternalMealEntryUseCase.execute(
+      dateLocal,
+      +entryId,
+      dto,
+    );
   }
 
   @Delete(':dateLocal/external-entries/:entryId')
@@ -96,7 +106,10 @@ export class InputDayController {
     @Param('dateLocal') dateLocal: string,
     @Body() createInputDayItemDto: CreateInputDayItemDto,
   ) {
-    return this.createInputDayItemUseCase.execute(dateLocal, createInputDayItemDto);
+    return this.createInputDayItemUseCase.execute(
+      dateLocal,
+      createInputDayItemDto,
+    );
   }
 
   @Post(':dateLocal/items/bulk')
@@ -104,7 +117,10 @@ export class InputDayController {
     @Param('dateLocal') dateLocal: string,
     @Body() createInputDayItemsDto: CreateInputDayItemsDto,
   ) {
-    return this.createInputDayItemsUseCase.execute(dateLocal, createInputDayItemsDto);
+    return this.createInputDayItemsUseCase.execute(
+      dateLocal,
+      createInputDayItemsDto,
+    );
   }
 
   @Patch(':dateLocal/items/:itemId')
@@ -121,7 +137,10 @@ export class InputDayController {
   }
 
   @Delete(':dateLocal/items/:itemId')
-  removeItem(@Param('dateLocal') dateLocal: string, @Param('itemId') itemId: string) {
+  removeItem(
+    @Param('dateLocal') dateLocal: string,
+    @Param('itemId') itemId: string,
+  ) {
     return this.removeInputDayItemUseCase.execute(dateLocal, +itemId);
   }
 
@@ -139,6 +158,10 @@ export class InputDayController {
     @Param('templateItemId') templateItemId: string,
     @Body() dto: ConvertTemplateItemDto,
   ) {
-    return this.convertTemplateItemUseCase.execute(dateLocal, +templateItemId, dto);
+    return this.convertTemplateItemUseCase.execute(
+      dateLocal,
+      +templateItemId,
+      dto,
+    );
   }
 }

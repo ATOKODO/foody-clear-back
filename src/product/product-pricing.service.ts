@@ -5,7 +5,13 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DateTime } from 'luxon';
-import { EntityManager, IsNull, LessThanOrEqual, MoreThan, Repository } from 'typeorm';
+import {
+  EntityManager,
+  IsNull,
+  LessThanOrEqual,
+  MoreThan,
+  Repository,
+} from 'typeorm';
 import { Product } from './entities/product.entity';
 import { ProductPriceVersion } from './entities/product-price-version.entity';
 import { ProductPriceUnit } from './enums/product-price-unit.enum';
@@ -75,7 +81,11 @@ export class ProductPricingService {
     });
 
     if (!activeVersion) {
-      const baseline = await this.ensureBaselineVersion(product, manager, normalizedAt);
+      const baseline = await this.ensureBaselineVersion(
+        product,
+        manager,
+        normalizedAt,
+      );
       if (baseline && baseline.effectiveFrom <= normalizedAt) {
         activeVersion = baseline;
       }
@@ -129,7 +139,10 @@ export class ProductPricingService {
   }
 
   async bootstrapBaselineVersions(effectiveFrom = new Date()): Promise<number> {
-    const normalizedEffectiveFrom = this.normalizeDate(effectiveFrom, 'effectiveFrom');
+    const normalizedEffectiveFrom = this.normalizeDate(
+      effectiveFrom,
+      'effectiveFrom',
+    );
     const products = await this.productRepo
       .createQueryBuilder('product')
       .leftJoin(
@@ -167,7 +180,10 @@ export class ProductPricingService {
     manager?: EntityManager,
   ): Promise<ProductPriceVersion> {
     const repo = this.getPriceVersionRepo(manager);
-    const normalizedEffectiveFrom = this.normalizeDate(effectiveFrom, 'priceEffectiveFrom');
+    const normalizedEffectiveFrom = this.normalizeDate(
+      effectiveFrom,
+      'priceEffectiveFrom',
+    );
     const now = new Date();
     const current = await this.resolvePriceAt(product, now, manager);
 
@@ -176,7 +192,11 @@ export class ProductPricingService {
       order: { effectiveFrom: 'ASC', id: 'ASC' },
     });
 
-    if (versions.length === 0 && current.price != null && current.priceUnit != null) {
+    if (
+      versions.length === 0 &&
+      current.price != null &&
+      current.priceUnit != null
+    ) {
       const baselineTime =
         normalizedEffectiveFrom.getTime() <= now.getTime()
           ? new Date(normalizedEffectiveFrom.getTime() - 1)
@@ -195,7 +215,8 @@ export class ProductPricingService {
     }
 
     const versionAtSameInstant = versions.find(
-      (version) => version.effectiveFrom.getTime() === normalizedEffectiveFrom.getTime(),
+      (version) =>
+        version.effectiveFrom.getTime() === normalizedEffectiveFrom.getTime(),
     );
     if (versionAtSameInstant) {
       versionAtSameInstant.price = nextPrice;
@@ -203,14 +224,24 @@ export class ProductPricingService {
       return repo.save(versionAtSameInstant);
     }
 
-    const previous = [...versions]
-      .reverse()
-      .find((version) => version.effectiveFrom.getTime() < normalizedEffectiveFrom.getTime()) ?? null;
-    const next = versions.find(
-      (version) => version.effectiveFrom.getTime() > normalizedEffectiveFrom.getTime(),
-    ) ?? null;
+    const previous =
+      [...versions]
+        .reverse()
+        .find(
+          (version) =>
+            version.effectiveFrom.getTime() < normalizedEffectiveFrom.getTime(),
+        ) ?? null;
+    const next =
+      versions.find(
+        (version) =>
+          version.effectiveFrom.getTime() > normalizedEffectiveFrom.getTime(),
+      ) ?? null;
 
-    if (previous && (previous.effectiveTo == null || previous.effectiveTo > normalizedEffectiveFrom)) {
+    if (
+      previous &&
+      (previous.effectiveTo == null ||
+        previous.effectiveTo > normalizedEffectiveFrom)
+    ) {
       previous.effectiveTo = normalizedEffectiveFrom;
       await repo.save(previous);
     }
@@ -239,7 +270,10 @@ export class ProductPricingService {
     });
   }
 
-  async findProductOrFail(productId: number, manager?: EntityManager): Promise<Product> {
+  async findProductOrFail(
+    productId: number,
+    manager?: EntityManager,
+  ): Promise<Product> {
     const repo = manager ? manager.getRepository(Product) : this.productRepo;
     const product = await repo.findOne({ where: { id: productId } });
     if (!product) {
@@ -255,7 +289,9 @@ export class ProductPricingService {
     const hasPrice = price != null;
     const hasPriceUnit = priceUnit != null;
     if (hasPrice !== hasPriceUnit) {
-      throw new BadRequestException('price and priceUnit must be provided together');
+      throw new BadRequestException(
+        'price and priceUnit must be provided together',
+      );
     }
 
     if (price != null && (!Number.isFinite(price) || price < 0)) {
@@ -263,7 +299,10 @@ export class ProductPricingService {
     }
   }
 
-  parseOptionalDateTime(value: string | null | undefined, field: string): Date | null {
+  parseOptionalDateTime(
+    value: string | null | undefined,
+    field: string,
+  ): Date | null {
     if (value == null || value === '') {
       return null;
     }
@@ -276,7 +315,9 @@ export class ProductPricingService {
     return parsed.toUTC().toJSDate();
   }
 
-  private getPriceVersionRepo(manager?: EntityManager): Repository<ProductPriceVersion> {
+  private getPriceVersionRepo(
+    manager?: EntityManager,
+  ): Repository<ProductPriceVersion> {
     return manager
       ? manager.getRepository(ProductPriceVersion)
       : this.priceVersionRepo;

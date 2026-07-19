@@ -16,9 +16,7 @@ describe('ProductController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ProductController],
-      providers: [
-        { provide: ProductService, useValue: mockService },
-      ],
+      providers: [{ provide: ProductService, useValue: mockService }],
     }).compile();
 
     controller = module.get<ProductController>(ProductController);
@@ -31,7 +29,13 @@ describe('ProductController', () => {
   // Exemple de test de route POST /products
   describe('create', () => {
     it('should call service.create and return its result', async () => {
-      const dto = { name: 'Pâtes', categoryId: 1, unitType: 'Paquet', quantityPerUnit: 500, quantityUnit: 'g' };
+      const dto = {
+        name: 'Pâtes',
+        categoryId: 1,
+        unitType: 'Paquet',
+        quantityPerUnit: 500,
+        quantityUnit: 'g',
+      };
       const returned = { id: 1, ...dto };
       mockService.create.mockResolvedValue(returned);
 

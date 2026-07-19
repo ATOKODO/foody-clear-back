@@ -3,7 +3,10 @@ import { NestFactory } from '@nestjs/core';
 import { DataSource } from 'typeorm';
 import { AppModule } from './app.module';
 
-function parseBooleanEnv(value: string | undefined, defaultValue: boolean): boolean {
+function parseBooleanEnv(
+  value: string | undefined,
+  defaultValue: boolean,
+): boolean {
   if (value == null) {
     return defaultValue;
   }
@@ -13,14 +16,18 @@ function parseBooleanEnv(value: string | undefined, defaultValue: boolean): bool
 
 async function initializeDatabase(dataSource: DataSource): Promise<void> {
   const logger = new Logger('DatabaseInit');
-  const autoSyncOnEmpty = parseBooleanEnv(process.env.AUTO_SYNC_ON_EMPTY_DB, true);
+  const autoSyncOnEmpty = parseBooleanEnv(
+    process.env.AUTO_SYNC_ON_EMPTY_DB,
+    true,
+  );
   const autoRunMigrations = parseBooleanEnv(process.env.RUN_MIGRATIONS, true);
-  const [{ tableCount }] = await dataSource.query(`
+  const rows = await dataSource.query<Array<{ tableCount: number | string }>>(`
     SELECT COUNT(*)::int AS "tableCount"
     FROM information_schema.tables
     WHERE table_schema = 'public'
       AND table_type = 'BASE TABLE'
   `);
+  const tableCount = Number(rows[0]?.tableCount ?? 0);
 
   if (tableCount === 0) {
     if (!autoSyncOnEmpty) {
@@ -51,4 +58,4 @@ async function bootstrap() {
   });
   await app.listen(process.env.PORT ?? 3000);
 }
-bootstrap();
+void bootstrap();

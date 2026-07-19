@@ -1,5 +1,7 @@
 export class InputDayAggregate {
-  static assignManualTemplate(templateId: number | null): { manualTemplateId: number | null } {
+  static assignManualTemplate(templateId: number | null): {
+    manualTemplateId: number | null;
+  } {
     return {
       manualTemplateId: templateId,
     };

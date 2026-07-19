@@ -55,10 +55,18 @@ export class AddMealPrepFeature1782797244964 implements MigrationInterface {
       )
     `);
 
-    await queryRunner.query(`ALTER TABLE "template_item" ADD COLUMN IF NOT EXISTS "itemType" text NOT NULL DEFAULT 'product'`);
-    await queryRunner.query(`ALTER TABLE "template_item" ADD COLUMN IF NOT EXISTS "dishId" integer`);
-    await queryRunner.query(`ALTER TABLE "template_item" ADD COLUMN IF NOT EXISTS "mealId" integer`);
-    await queryRunner.query(`ALTER TABLE "template_item" ALTER COLUMN "productId" DROP NOT NULL`);
+    await queryRunner.query(
+      `ALTER TABLE "template_item" ADD COLUMN IF NOT EXISTS "itemType" text NOT NULL DEFAULT 'product'`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "template_item" ADD COLUMN IF NOT EXISTS "dishId" integer`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "template_item" ADD COLUMN IF NOT EXISTS "mealId" integer`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "template_item" ALTER COLUMN "productId" DROP NOT NULL`,
+    );
 
     await queryRunner.query(`
       DO $$
@@ -90,12 +98,24 @@ export class AddMealPrepFeature1782797244964 implements MigrationInterface {
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`ALTER TABLE "template_item" DROP CONSTRAINT IF EXISTS "FK_template_item_meal"`);
-    await queryRunner.query(`ALTER TABLE "template_item" DROP CONSTRAINT IF EXISTS "FK_template_item_dish"`);
-    await queryRunner.query(`ALTER TABLE "template_item" DROP COLUMN IF EXISTS "mealId"`);
-    await queryRunner.query(`ALTER TABLE "template_item" DROP COLUMN IF EXISTS "dishId"`);
-    await queryRunner.query(`ALTER TABLE "template_item" DROP COLUMN IF EXISTS "itemType"`);
-    await queryRunner.query(`ALTER TABLE "template_item" ALTER COLUMN "productId" SET NOT NULL`);
+    await queryRunner.query(
+      `ALTER TABLE "template_item" DROP CONSTRAINT IF EXISTS "FK_template_item_meal"`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "template_item" DROP CONSTRAINT IF EXISTS "FK_template_item_dish"`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "template_item" DROP COLUMN IF EXISTS "mealId"`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "template_item" DROP COLUMN IF EXISTS "dishId"`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "template_item" DROP COLUMN IF EXISTS "itemType"`,
+    );
+    await queryRunner.query(
+      `ALTER TABLE "template_item" ALTER COLUMN "productId" SET NOT NULL`,
+    );
 
     await queryRunner.query(`DROP TABLE IF EXISTS "prepared_meal_item"`);
     await queryRunner.query(`DROP TABLE IF EXISTS "prepared_meal"`);

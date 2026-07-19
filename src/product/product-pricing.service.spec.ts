@@ -69,10 +69,9 @@ describe('ProductPricingService', () => {
       });
 
     await expect(service.applyCurrentPrice(first)).resolves.toBe(first);
-    await expect(service.applyCurrentPriceToMany([first, second])).resolves.toEqual([
-      first,
-      second,
-    ]);
+    await expect(
+      service.applyCurrentPriceToMany([first, second]),
+    ).resolves.toEqual([first, second]);
     expect(first.price).toBe(5);
     expect(first.priceUnit).toBe(ProductPriceUnit.UNIT);
     expect(second.price).toBe(5);
@@ -132,10 +131,14 @@ describe('ProductPricingService', () => {
 
     const existing = version();
     priceVersionRepo.findOne.mockResolvedValueOnce(existing);
-    await expect(service.ensureBaselineVersion(product())).resolves.toBe(existing);
+    await expect(service.ensureBaselineVersion(product())).resolves.toBe(
+      existing,
+    );
 
     priceVersionRepo.findOne.mockResolvedValueOnce(null);
-    const created = version({ effectiveFrom: new Date('2026-03-01T00:00:00.000Z') });
+    const created = version({
+      effectiveFrom: new Date('2026-03-01T00:00:00.000Z'),
+    });
     priceVersionRepo.create.mockReturnValue(created);
     priceVersionRepo.save.mockResolvedValue(created);
     await expect(
@@ -186,19 +189,8 @@ describe('ProductPricingService', () => {
 
     const future = new Date(Date.now() + 86_400_000);
     priceVersionRepo.find.mockResolvedValueOnce([]);
-    const baseline = version({
-      price: 2,
-      priceUnit: ProductPriceUnit.G,
-      effectiveFrom: new Date(),
-    });
     priceVersionRepo.create.mockImplementation((value) => value);
     priceVersionRepo.save.mockImplementation(async (value) => value);
-    const scheduled = version({
-      id: 11,
-      price: 3,
-      priceUnit: ProductPriceUnit.G,
-      effectiveFrom: future,
-    });
     await expect(
       service.createScheduledPriceVersion(
         current,
@@ -216,7 +208,9 @@ describe('ProductPricingService', () => {
       }),
     );
 
-    const same = version({ effectiveFrom: new Date('2026-04-01T00:00:00.000Z') });
+    const same = version({
+      effectiveFrom: new Date('2026-04-01T00:00:00.000Z'),
+    });
     priceVersionRepo.find.mockResolvedValueOnce([same]);
     priceVersionRepo.save.mockResolvedValue(same);
     await expect(
@@ -272,40 +266,44 @@ describe('ProductPricingService', () => {
         entity === Product ? managerProductRepo : managerPriceRepo,
       ),
     };
-    await expect(service.findPriceHistoryForProduct(1, manager as never)).resolves.toEqual([]);
-    await expect(service.findProductOrFail(1, manager as never)).resolves.toEqual(
-      product(),
-    );
+    await expect(
+      service.findPriceHistoryForProduct(1, manager as never),
+    ).resolves.toEqual([]);
+    await expect(
+      service.findProductOrFail(1, manager as never),
+    ).resolves.toEqual(product());
     managerProductRepo.findOne.mockResolvedValue(null);
-    await expect(service.findProductOrFail(2, manager as never)).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      service.findProductOrFail(2, manager as never),
+    ).rejects.toThrow(NotFoundException);
 
     service.assertPricePayload(null, null);
     service.assertPricePayload(0, ProductPriceUnit.UNIT);
-    expect(() => service.assertPricePayload(1, null)).toThrow(BadRequestException);
+    expect(() => service.assertPricePayload(1, null)).toThrow(
+      BadRequestException,
+    );
     expect(() => service.assertPricePayload(null, ProductPriceUnit.G)).toThrow(
       BadRequestException,
     );
     expect(() => service.assertPricePayload(-1, ProductPriceUnit.G)).toThrow(
       BadRequestException,
     );
-    expect(() => service.assertPricePayload(Number.NaN, ProductPriceUnit.G)).toThrow(
-      BadRequestException,
-    );
+    expect(() =>
+      service.assertPricePayload(Number.NaN, ProductPriceUnit.G),
+    ).toThrow(BadRequestException);
   });
 
   it('parses optional ISO timestamps and rejects invalid dates', () => {
     expect(service.parseOptionalDateTime(null, 'date')).toBeNull();
     expect(service.parseOptionalDateTime('', 'date')).toBeNull();
-    expect(service.parseOptionalDateTime('2026-01-01T12:00:00+02:00', 'date')).toEqual(
-      new Date('2026-01-01T10:00:00.000Z'),
-    );
+    expect(
+      service.parseOptionalDateTime('2026-01-01T12:00:00+02:00', 'date'),
+    ).toEqual(new Date('2026-01-01T10:00:00.000Z'));
     expect(() => service.parseOptionalDateTime('not-a-date', 'date')).toThrow(
       BadRequestException,
     );
-    expect(() => (service as any).normalizeDate(new Date('invalid'), 'date')).toThrow(
-      BadRequestException,
-    );
+    expect(() =>
+      (service as any).normalizeDate(new Date('invalid'), 'date'),
+    ).toThrow(BadRequestException);
   });
 });

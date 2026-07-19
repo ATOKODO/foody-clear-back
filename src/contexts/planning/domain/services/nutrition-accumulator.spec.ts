@@ -47,23 +47,52 @@ describe('NutritionAccumulator', () => {
     expect(
       accumulator.computeItemNutritionValue(
         [
-          { nutritionKey: null, amount: 1, unit: NutritionUnit.G, reference: NutritionReference.PER_100G },
-          { nutritionKey: NutritionKey.PROTEIN, amount: 1000, unit: NutritionUnit.MG, reference: NutritionReference.PER_100G },
-          { nutritionKey: NutritionKey.ENERGY_KJ, amount: 418.4, unit: NutritionUnit.KJ, reference: NutritionReference.PER_100G },
-          { nutritionKey: NutritionKey.SALT, amount: 1, unit: null, reference: NutritionReference.PER_100G },
+          {
+            nutritionKey: null,
+            amount: 1,
+            unit: NutritionUnit.G,
+            reference: NutritionReference.PER_100G,
+          },
+          {
+            nutritionKey: NutritionKey.PROTEIN,
+            amount: 1000,
+            unit: NutritionUnit.MG,
+            reference: NutritionReference.PER_100G,
+          },
+          {
+            nutritionKey: NutritionKey.ENERGY_KJ,
+            amount: 418.4,
+            unit: NutritionUnit.KJ,
+            reference: NutritionReference.PER_100G,
+          },
+          {
+            nutritionKey: NutritionKey.SALT,
+            amount: 1,
+            unit: null,
+            reference: NutritionReference.PER_100G,
+          },
         ],
         100,
       ),
     ).toEqual({ proteins: 1, energyKj: 418.4 });
-    expect((accumulator as any).toNutritionResponseKey('CUSTOM_KEY')).toBe('customKey');
+    expect((accumulator as any).toNutritionResponseKey('CUSTOM_KEY')).toBe(
+      'customKey',
+    );
     expect(accumulator.extractNutritionTotals(undefined)).toEqual({});
     expect(accumulator.aggregateNutrition([], ['proteins', 'carbs'])).toEqual({
       totals: { proteins: 0, carbs: 0 },
       incompleteNutritionKeys: [],
     });
     expect(accumulator.computeDeltaToTargets(null as any, null)).toBeNull();
-    expect(accumulator.computeDeltaToTargets({ proteins: 'donnee incomplete' }, { proteins: 10 })).toEqual({ proteins: 'donnee incomplete' });
+    expect(
+      accumulator.computeDeltaToTargets(
+        { proteins: 'donnee incomplete' },
+        { proteins: 10 },
+      ),
+    ).toEqual({ proteins: 'donnee incomplete' });
     expect(accumulator.asNullableNutritionTotals({})).toBeNull();
-    expect(accumulator.asNullableNutritionTotals({ proteins: 1 })).toEqual({ proteins: 1 });
+    expect(accumulator.asNullableNutritionTotals({ proteins: 1 })).toEqual({
+      proteins: 1,
+    });
   });
 });

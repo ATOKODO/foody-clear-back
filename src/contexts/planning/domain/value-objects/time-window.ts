@@ -4,7 +4,10 @@ export class TimeWindow {
     private readonly endSeconds: number,
   ) {}
 
-  static fromStrings(startTime: string | null, endTime: string | null): TimeWindow | null {
+  static fromStrings(
+    startTime: string | null,
+    endTime: string | null,
+  ): TimeWindow | null {
     if (!startTime || !endTime) {
       return null;
     }

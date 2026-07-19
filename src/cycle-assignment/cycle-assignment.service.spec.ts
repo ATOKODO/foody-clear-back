@@ -3,7 +3,11 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { BadRequestException } from '@nestjs/common';
 import { CycleAssignmentService } from './cycle-assignment.service';
 import { CycleAssignment } from './entities/cycle-assignment.entity';
-import { Cycle, CycleColor, CycleDurationType } from 'src/cycle/entities/cycle.entity';
+import {
+  Cycle,
+  CycleColor,
+  CycleDurationType,
+} from 'src/cycle/entities/cycle.entity';
 
 describe('CycleAssignmentService', () => {
   let service: CycleAssignmentService;
@@ -77,16 +81,30 @@ describe('CycleAssignmentService', () => {
     };
     assignmentRepo.createQueryBuilder.mockReturnValue(qb);
 
-    const result = await service.getAssignmentsInRange('2026-02-01', '2026-02-10');
+    const result = await service.getAssignmentsInRange(
+      '2026-02-01',
+      '2026-02-10',
+    );
 
-    expect(assignmentRepo.createQueryBuilder).toHaveBeenCalledWith('assignment');
-    expect(qb.leftJoinAndSelect).toHaveBeenCalledWith('assignment.cycle', 'cycle');
-    expect(qb.where).toHaveBeenCalledWith('assignment.startDateLocal <= :toDateLocal', {
-      toDateLocal: '2026-02-10',
-    });
-    expect(qb.andWhere).toHaveBeenCalledWith('assignment.endDateLocal >= :fromDateLocal', {
-      fromDateLocal: '2026-02-01',
-    });
+    expect(assignmentRepo.createQueryBuilder).toHaveBeenCalledWith(
+      'assignment',
+    );
+    expect(qb.leftJoinAndSelect).toHaveBeenCalledWith(
+      'assignment.cycle',
+      'cycle',
+    );
+    expect(qb.where).toHaveBeenCalledWith(
+      'assignment.startDateLocal <= :toDateLocal',
+      {
+        toDateLocal: '2026-02-10',
+      },
+    );
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      'assignment.endDateLocal >= :fromDateLocal',
+      {
+        fromDateLocal: '2026-02-01',
+      },
+    );
     expect(qb.orderBy).toHaveBeenCalledWith('assignment.startDateLocal', 'ASC');
     expect(qb.addOrderBy).toHaveBeenCalledWith('assignment.id', 'ASC');
     expect(result).toEqual([
@@ -102,9 +120,9 @@ describe('CycleAssignmentService', () => {
   });
 
   it('throws when the range is invalid', async () => {
-    await expect(service.getAssignmentsInRange('2026-02-10', '2026-02-01')).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
+    await expect(
+      service.getAssignmentsInRange('2026-02-10', '2026-02-01'),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('computes endDateLocal from durationDays on create', async () => {
@@ -166,7 +184,10 @@ describe('CycleAssignmentService', () => {
     cycleRepo.findOne.mockResolvedValue(cycle);
     assignmentRepo.createQueryBuilder.mockReturnValue(qb);
     assignmentRepo.create.mockImplementation((payload) => payload);
-    assignmentRepo.save.mockImplementation(async (payload) => ({ id: 2, ...payload }));
+    assignmentRepo.save.mockImplementation(async (payload) => ({
+      id: 2,
+      ...payload,
+    }));
 
     const result = await service.create({
       cycleId: 12,

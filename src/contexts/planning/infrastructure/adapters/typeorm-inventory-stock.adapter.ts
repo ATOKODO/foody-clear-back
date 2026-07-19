@@ -42,7 +42,9 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     }));
   }
 
-  async getAvailability(productIds: number[]): Promise<ProductStockAvailability[]> {
+  async getAvailability(
+    productIds: number[],
+  ): Promise<ProductStockAvailability[]> {
     const uniqueProductIds = Array.from(new Set(productIds));
     if (!uniqueProductIds.length) {
       return [];
@@ -61,7 +63,8 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     const inventoryProductsByProductId = new Map<number, Map<number, number>>();
     inventoryProducts.forEach((inventoryProduct) => {
       const byInventory =
-        inventoryProductsByProductId.get(inventoryProduct.productId) ?? new Map<number, number>();
+        inventoryProductsByProductId.get(inventoryProduct.productId) ??
+        new Map<number, number>();
       byInventory.set(
         inventoryProduct.inventoryId,
         this.roundNumber(inventoryProduct.qtyOnHandNormalized ?? 0),
@@ -70,7 +73,9 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     });
 
     return uniqueProductIds.map((productId) => {
-      const qtyByInventory = inventoryProductsByProductId.get(productId) ?? new Map();
+      const qtyByInventory =
+        inventoryProductsByProductId.get(productId) ??
+        new Map<number, number>();
       const stockByInventory = inventories.map((inventory) => ({
         inventoryId: inventory.inventoryId,
         inventoryName: inventory.inventoryName,
@@ -82,7 +87,10 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       return {
         productId,
         totalAvailableNormalized: this.roundNumber(
-          stockByInventory.reduce((sum, entry) => sum + entry.qtyAvailableNormalized, 0),
+          stockByInventory.reduce(
+            (sum, entry) => sum + entry.qtyAvailableNormalized,
+            0,
+          ),
         ),
         stockByInventory,
       };
@@ -106,10 +114,16 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     movement: BestInventoryStockMovement,
   ): Promise<number> {
     const inventoryIds = Array.from(
-      new Set(movement.inventoryIds.filter((inventoryId) => Number.isInteger(inventoryId) && inventoryId > 0)),
+      new Set(
+        movement.inventoryIds.filter(
+          (inventoryId) => Number.isInteger(inventoryId) && inventoryId > 0,
+        ),
+      ),
     );
     if (!inventoryIds.length) {
-      throw new BadRequestException('inventoryIds must contain at least one inventory');
+      throw new BadRequestException(
+        'inventoryIds must contain at least one inventory',
+      );
     }
 
     const rows = await asTypeOrmEntityManager(context)
@@ -124,7 +138,9 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       })
       .getMany();
 
-    const rowByInventoryId = new Map(rows.map((row) => [row.inventoryId, row] as const));
+    const rowByInventoryId = new Map(
+      rows.map((row) => [row.inventoryId, row] as const),
+    );
     const preferredInventoryId =
       typeof movement.preferredInventoryId === 'number' &&
       inventoryIds.includes(movement.preferredInventoryId)
@@ -152,7 +168,10 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
 
     const eligibleRow = rows
       .filter((row) =>
-        QuantityNormalizer.hasEnoughStock(row.qtyOnHandNormalized, movement.qtyNormalized),
+        QuantityNormalizer.hasEnoughStock(
+          row.qtyOnHandNormalized,
+          movement.qtyNormalized,
+        ),
       )
       .sort((left, right) => {
         const byStock = right.qtyOnHandNormalized - left.qtyOnHandNormalized;
@@ -192,12 +211,17 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     );
     row.qtyOnHandInUnits = QuantityNormalizer.clampNearZero(
       row.qtyOnHandInUnits +
-        this.toProductUnits({
-          id: movement.productId,
-          quantityNormalized: movement.productQuantityNormalized,
-        }, movement.qtyNormalized),
+        this.toProductUnits(
+          {
+            id: movement.productId,
+            quantityNormalized: movement.productQuantityNormalized,
+          },
+          movement.qtyNormalized,
+        ),
     );
-    await asTypeOrmEntityManager(context).getRepository(InventoryProduct).save(row);
+    await asTypeOrmEntityManager(context)
+      .getRepository(InventoryProduct)
+      .save(row);
   }
 
   private async getLockedInventoryProduct(
@@ -231,7 +255,10 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     movement: InventoryStockMovement,
   ): Promise<void> {
     if (
-      !QuantityNormalizer.hasEnoughStock(row.qtyOnHandNormalized, movement.qtyNormalized)
+      !QuantityNormalizer.hasEnoughStock(
+        row.qtyOnHandNormalized,
+        movement.qtyNormalized,
+      )
     ) {
       throw new BadRequestException(
         `Not enough stock in inventory #${movement.inventoryId} for product #${movement.productId}`,
@@ -251,7 +278,9 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
           movement.qtyNormalized,
         ),
     );
-    await asTypeOrmEntityManager(context).getRepository(InventoryProduct).save(row);
+    await asTypeOrmEntityManager(context)
+      .getRepository(InventoryProduct)
+      .save(row);
   }
 
   private toProductUnits(
@@ -262,7 +291,9 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       return QuantityNormalizer.toProductUnits(product, qtyNormalized);
     } catch (error) {
       throw new BadRequestException(
-        error instanceof Error ? error.message : 'Unable to convert stock quantity',
+        error instanceof Error
+          ? error.message
+          : 'Unable to convert stock quantity',
       );
     }
   }

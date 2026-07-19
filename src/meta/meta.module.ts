@@ -7,4 +7,3 @@ import { MetaService } from './meta.service';
   providers: [MetaService],
 })
 export class MetaModule {}
-

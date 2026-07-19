@@ -9,6 +9,7 @@ import { CycleAssignment } from 'src/cycle-assignment/entities/cycle-assignment.
 import { Template } from 'src/template/entities/template.entity';
 import { TemplateItem } from 'src/template/entities/template-item.entity';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
+import { Slot } from 'src/slot/entities/slot.entity';
 import {
   INVENTORY_STOCK_PORT,
   InventoryDescriptor,
@@ -772,6 +773,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
 
     const hydratedTemplate = await this.loadTemplateItems(template);
     const templateItems = hydratedTemplate.items ?? [];
+    const includeStock = options?.includeStock ?? true;
     const convertedItemByTemplateItemId = new Map<number, InputDayItem>();
     items.forEach((item) => {
       const templateItemId =
@@ -794,10 +796,22 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
           await this.mealPrepService.resolveTemplateItemRequirements(
             templateItem,
           );
-        const [resolvedProducts, stock] = await Promise.all([
-          this.mealPrepService.buildResolvedProductPayload(requirements),
-          this.mealPrepService.buildAggregateAvailability(requirements),
-        ]);
+        const requestedQtyNormalized = Array.from(requirements.values()).reduce(
+          (sum, requirement) => sum + requirement.qtyNormalized,
+          0,
+        );
+        const resolvedProducts =
+          this.mealPrepService.buildResolvedProductPayload(requirements);
+        const stock = includeStock
+          ? await this.mealPrepService.buildAggregateAvailability(requirements)
+          : {
+              stockAvailability: {
+                enoughStock: requirements.size === 0,
+                totalAvailableNormalized: 0,
+                requestedQtyNormalized,
+              },
+              stockByInventory: [],
+            };
         const convertedItem =
           convertedItemByTemplateItemId.get(templateItem.id) ?? null;
 
@@ -944,7 +958,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
     );
   }
 
-  private buildSlotDescriptor(slot: any): SlotDescriptor {
+  private buildSlotDescriptor(slot: Slot): SlotDescriptor {
     return {
       slotId: slot.id,
       slotKey: slot.key,

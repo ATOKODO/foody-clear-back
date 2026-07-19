@@ -72,22 +72,6 @@ type SlotDescriptor = {
   nutritionValue: NutritionTotals | null;
 };
 
-type InputDayItemSummary = {
-  id: number;
-  productId: number;
-  productName: string;
-  inventoryId: number | null;
-  slotId: number | null;
-  slotKey: string | null;
-  qty: number;
-  qtyUnit: ProductQuantityInputUnit | null;
-  qtyNormalized: number;
-  insertedAt: string;
-  occurredAt: string;
-  templateItemId: number | null;
-  nutritionValue: NutritionTotals;
-};
-
 type TemplateItemStockByInventory = {
   inventoryId: number;
   inventoryName: string;
@@ -887,10 +871,10 @@ export class InputDayService implements InputDayCommandsPort {
           await this.mealPrepService.resolveTemplateItemRequirements(
             templateItem,
           );
-        const [resolvedProducts, stock] = await Promise.all([
-          this.mealPrepService.buildResolvedProductPayload(requirements),
-          this.mealPrepService.buildAggregateAvailability(requirements),
-        ]);
+        const resolvedProducts =
+          this.mealPrepService.buildResolvedProductPayload(requirements);
+        const stock =
+          await this.mealPrepService.buildAggregateAvailability(requirements);
         const convertedItem =
           convertedItemByTemplateItemId.get(templateItem.id) ?? null;
 
@@ -961,7 +945,8 @@ export class InputDayService implements InputDayCommandsPort {
     return new Map(
       productIds.map((productId) => {
         const qtyByInventory =
-          inventoryProductsByProductId.get(productId) ?? new Map();
+          inventoryProductsByProductId.get(productId) ??
+          new Map<number, number>();
         const stockByInventory = inventories.map((inventory) => ({
           inventoryId: inventory.id,
           inventoryName: inventory.name,

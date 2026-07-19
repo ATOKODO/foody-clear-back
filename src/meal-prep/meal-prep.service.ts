@@ -261,7 +261,7 @@ export class MealPrepService {
     ]);
   }
 
-  async buildResolvedProductPayload(
+  buildResolvedProductPayload(
     requirements: Map<number, ResolvedProductRequirement>,
   ) {
     return Array.from(requirements.values())
@@ -393,8 +393,7 @@ export class MealPrepService {
   private async buildDishResponse(dish: PreparedDish) {
     const hydratedDish = await this.findPreparedDishEntityOrFail(dish.id);
     const requirements = await this.resolveDishRequirements(hydratedDish, 1);
-    const resolvedProducts =
-      await this.buildResolvedProductPayload(requirements);
+    const resolvedProducts = this.buildResolvedProductPayload(requirements);
     const stock = await this.buildAggregateAvailability(requirements);
 
     return {
@@ -411,8 +410,7 @@ export class MealPrepService {
   private async buildMealResponse(meal: PreparedMeal) {
     const hydratedMeal = await this.findPreparedMealEntityOrFail(meal.id);
     const requirements = await this.resolveMealRequirements(hydratedMeal, 1);
-    const resolvedProducts =
-      await this.buildResolvedProductPayload(requirements);
+    const resolvedProducts = this.buildResolvedProductPayload(requirements);
     const stock = await this.buildAggregateAvailability(requirements);
 
     return {

@@ -20,7 +20,10 @@ import { CLOCK } from 'src/shared/kernel/clock';
 import { UNIT_OF_WORK } from 'src/shared/kernel/unit-of-work';
 import { TypeOrmCatalogProductAdapter } from 'src/contexts/planning/infrastructure/adapters/typeorm-catalog-product.adapter';
 import { TypeOrmInventoryStockAdapter } from 'src/contexts/planning/infrastructure/adapters/typeorm-inventory-stock.adapter';
-import { TypeOrmPlanningReadModel, planningReadModelProvider } from 'src/contexts/planning/infrastructure/read-models/typeorm-planning-read-model';
+import {
+  TypeOrmPlanningReadModel,
+  planningReadModelProvider,
+} from 'src/contexts/planning/infrastructure/read-models/typeorm-planning-read-model';
 import { CATALOG_PRODUCT_PORT } from 'src/contexts/planning/application/ports/catalog-product.port';
 import { INVENTORY_STOCK_PORT } from 'src/contexts/planning/application/ports/inventory-stock.port';
 import { INPUT_DAY_COMMANDS_PORT } from 'src/contexts/planning/application/ports/input-day-commands.port';

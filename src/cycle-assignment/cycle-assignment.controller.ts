@@ -15,7 +15,9 @@ import { UpdateCycleAssignmentDto } from './dto/update-cycle-assignment.dto';
 
 @Controller(['cycle-assignment', 'cycle-assignments', 'cycle_assignment'])
 export class CycleAssignmentController {
-  constructor(private readonly cycleAssignmentService: CycleAssignmentService) {}
+  constructor(
+    private readonly cycleAssignmentService: CycleAssignmentService,
+  ) {}
 
   @Post()
   create(@Body() createCycleAssignmentDto: CreateCycleAssignmentDto) {
@@ -29,7 +31,9 @@ export class CycleAssignmentController {
     }
 
     if (!from || !to) {
-      throw new BadRequestException('from and to query params must be provided together');
+      throw new BadRequestException(
+        'from and to query params must be provided together',
+      );
     }
 
     return this.cycleAssignmentService.getAssignmentsInRange(from, to);

@@ -1,4 +1,12 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+} from '@nestjs/common';
 import { NutritionValueService } from './nutrition-value.service';
 import { CreateNutritionValueDto } from './dto/create-nutrition-value.dto';
 import { UpdateNutritionValueDto } from './dto/update-nutrition-value.dto';
@@ -23,7 +31,10 @@ export class NutritionValueController {
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() updateNutritionValueDto: UpdateNutritionValueDto) {
+  update(
+    @Param('id') id: string,
+    @Body() updateNutritionValueDto: UpdateNutritionValueDto,
+  ) {
     return this.nutritionValueService.update(+id, updateNutritionValueDto);
   }
 

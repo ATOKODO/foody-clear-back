@@ -12,9 +12,15 @@ export class Inventory {
 
   productCount?: number;
 
-  @OneToMany(() => InventoryProduct, (inventoryProduct) => inventoryProduct.inventory)
+  @OneToMany(
+    () => InventoryProduct,
+    (inventoryProduct) => inventoryProduct.inventory,
+  )
   inventoryProducts: InventoryProduct[];
 
-  @OneToMany(() => InventoryPurchaseEvent, (purchaseEvent) => purchaseEvent.inventory)
+  @OneToMany(
+    () => InventoryPurchaseEvent,
+    (purchaseEvent) => purchaseEvent.inventory,
+  )
   purchaseEvents?: InventoryPurchaseEvent[];
 }

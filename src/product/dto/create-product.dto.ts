@@ -86,4 +86,3 @@ export class CreateProductDto {
   @Type(() => CreateProductNutritionValueDto)
   nutritionValuesCreated?: CreateProductNutritionValueDto[];
 }
-

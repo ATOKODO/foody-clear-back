@@ -225,44 +225,59 @@ describe('TypeOrmInventoryStockAdapter', () => {
       }),
     };
     const context = new TypeOrmTransactionContext(manager as never);
-    await expect(adapter.consume(context, {
-      inventoryId: 1,
-      productId: 1,
-      productQuantityNormalized: 100,
-      qtyNormalized: 0,
-    })).resolves.toBeUndefined();
-    await expect(adapter.restore(context, {
-      inventoryId: 1,
-      productId: 1,
-      productQuantityNormalized: 100,
-      qtyNormalized: 0,
-    })).resolves.toBeUndefined();
-    await expect(adapter.consumeBest(context, {
-      inventoryIds: [0, -1],
-      productId: 1,
-      productQuantityNormalized: 100,
-      qtyNormalized: 1,
-    })).rejects.toThrow();
-    await expect(adapter.consumeBest(context, {
-      inventoryIds: [1],
-      productId: 1,
-      productQuantityNormalized: 100,
-      qtyNormalized: 1,
-    })).rejects.toThrow();
+    await expect(
+      adapter.consume(context, {
+        inventoryId: 1,
+        productId: 1,
+        productQuantityNormalized: 100,
+        qtyNormalized: 0,
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      adapter.restore(context, {
+        inventoryId: 1,
+        productId: 1,
+        productQuantityNormalized: 100,
+        qtyNormalized: 0,
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      adapter.consumeBest(context, {
+        inventoryIds: [0, -1],
+        productId: 1,
+        productQuantityNormalized: 100,
+        qtyNormalized: 1,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      adapter.consumeBest(context, {
+        inventoryIds: [1],
+        productId: 1,
+        productQuantityNormalized: 100,
+        qtyNormalized: 1,
+      }),
+    ).rejects.toThrow();
     query.getOne.mockResolvedValue(row);
-    await expect(adapter.restore(context, {
-      inventoryId: 1,
-      productId: 1,
-      productQuantityNormalized: 100,
-      qtyNormalized: 50,
-    })).resolves.toBeUndefined();
+    await expect(
+      adapter.restore(context, {
+        inventoryId: 1,
+        productId: 1,
+        productQuantityNormalized: 100,
+        qtyNormalized: 50,
+      }),
+    ).resolves.toBeUndefined();
     expect(row.qtyOnHandNormalized).toBe(60);
-    query.getOne.mockResolvedValue({ qtyOnHandNormalized: 1, qtyOnHandInUnits: 1 });
-    await expect(adapter.consume(context, {
-      inventoryId: 1,
-      productId: 1,
-      productQuantityNormalized: 100,
-      qtyNormalized: 2,
-    })).rejects.toThrow();
+    query.getOne.mockResolvedValue({
+      qtyOnHandNormalized: 1,
+      qtyOnHandInUnits: 1,
+    });
+    await expect(
+      adapter.consume(context, {
+        inventoryId: 1,
+        productId: 1,
+        productQuantityNormalized: 100,
+        qtyNormalized: 2,
+      }),
+    ).rejects.toThrow();
   });
 });

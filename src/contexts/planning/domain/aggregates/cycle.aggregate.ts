@@ -16,13 +16,21 @@ type CycleSnapshot = {
 };
 
 export class CycleAggregate {
-  static resolveDurationDays(snapshot: Pick<CycleSnapshot, 'durationDays' | 'durationCount' | 'durationType'>): number {
+  static resolveDurationDays(
+    snapshot: Pick<
+      CycleSnapshot,
+      'durationDays' | 'durationCount' | 'durationType'
+    >,
+  ): number {
     const directDuration = Number(snapshot.durationDays);
     if (Number.isInteger(directDuration) && directDuration >= 1) {
       return directDuration;
     }
 
-    const durationCount = Math.max(1, Math.trunc(Number(snapshot.durationCount) || 0));
+    const durationCount = Math.max(
+      1,
+      Math.trunc(Number(snapshot.durationCount) || 0),
+    );
 
     switch (snapshot.durationType) {
       case 'semaine':
@@ -40,7 +48,10 @@ export class CycleAggregate {
     durationCount: number;
     durationType: string;
   } {
-    const normalizedDurationDays = Math.max(1, Math.trunc(Number(durationDays) || 0));
+    const normalizedDurationDays = Math.max(
+      1,
+      Math.trunc(Number(durationDays) || 0),
+    );
 
     if (normalizedDurationDays % DAYS_PER_MONTH_FALLBACK === 0) {
       return {
@@ -81,7 +92,10 @@ export class CycleAggregate {
     };
   }
 
-  static computeEndDateLocal(startDateLocal: string, durationDays: number): string {
+  static computeEndDateLocal(
+    startDateLocal: string,
+    durationDays: number,
+  ): string {
     return (
       DateTime.fromISO(startDateLocal)
         .startOf('day')
@@ -92,14 +106,15 @@ export class CycleAggregate {
 
   static addDays(dateLocal: string, days: number): string {
     return (
-      DateTime.fromISO(dateLocal)
-        .startOf('day')
-        .plus({ days })
-        .toISODate() ?? dateLocal
+      DateTime.fromISO(dateLocal).startOf('day').plus({ days }).toISODate() ??
+      dateLocal
     );
   }
 
-  static resolveActiveDaySetId(snapshot: CycleSnapshot, dayIndex: number): number {
+  static resolveActiveDaySetId(
+    snapshot: CycleSnapshot,
+    dayIndex: number,
+  ): number {
     const { daySetOrder } = CycleAggregate.normalize(snapshot);
     return CycleTimelinePolicy.resolveActiveDaySetId(daySetOrder, dayIndex);
   }

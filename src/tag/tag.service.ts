@@ -7,7 +7,7 @@ import { Tag } from './entities/tag.entity';
 
 @Injectable()
 export class TagService {
- constructor(
+  constructor(
     @InjectRepository(Tag)
     private readonly tagRepo: Repository<Tag>,
   ) {}

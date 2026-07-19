@@ -11,9 +11,13 @@ import { Product } from './product.entity';
 import { ProductPriceUnit } from '../enums/product-price-unit.enum';
 
 @Entity()
-@Index('IDX_product_price_version_product_effective_from', ['productId', 'effectiveFrom'], {
-  unique: true,
-})
+@Index(
+  'IDX_product_price_version_product_effective_from',
+  ['productId', 'effectiveFrom'],
+  {
+    unique: true,
+  },
+)
 export class ProductPriceVersion {
   @PrimaryGeneratedColumn()
   id: number;

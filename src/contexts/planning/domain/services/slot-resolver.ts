@@ -18,7 +18,9 @@ export class SlotResolver {
     }
 
     const parsedDate =
-      value instanceof Date ? value : DateTime.fromISO(String(value)).toJSDate();
+      value instanceof Date
+        ? value
+        : DateTime.fromISO(String(value)).toJSDate();
     let zonedDateTime = DateTime.fromJSDate(parsedDate, {
       zone: 'utc',
     }).setZone(timezone);

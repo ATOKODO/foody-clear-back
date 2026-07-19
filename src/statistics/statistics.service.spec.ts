@@ -171,7 +171,11 @@ describe('StatisticsService', () => {
         totalsMacros: null,
       });
 
-    const result = await service.getTimeline('2026-01-01', '2026-01-02', 'Invalid/Zone');
+    const result = await service.getTimeline(
+      '2026-01-01',
+      '2026-01-02',
+      'Invalid/Zone',
+    );
     expect(result).toEqual(
       expect.objectContaining({
         timezone: 'UTC',
@@ -195,24 +199,40 @@ describe('StatisticsService', () => {
     );
     expect((result as any).days[1].expenses.events).toHaveLength(5);
     expect((result as any).days[1].inputs.targetSource).toBe('none');
-    expect(inputDayService.getInputDay).toHaveBeenCalledWith('2026-01-01', 'UTC');
-    expect(inputDayService.getInputDay).toHaveBeenCalledWith('2026-01-02', 'UTC');
+    expect(inputDayService.getInputDay).toHaveBeenCalledWith(
+      '2026-01-01',
+      'UTC',
+    );
+    expect(inputDayService.getInputDay).toHaveBeenCalledWith(
+      '2026-01-02',
+      'UTC',
+    );
   });
 
   it('validates timeline boundaries and normalizes empty or invalid timezones', async () => {
-    await expect(service.getTimeline('2026-01-03', '2026-01-02')).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(
+      service.getTimeline('2026-01-03', '2026-01-02'),
+    ).rejects.toThrow(BadRequestException);
     await expect(service.getTimeline('bad', '2026-01-02')).rejects.toThrow(
       BadRequestException,
     );
-    await expect(service.getTimeline('2026-01-01', '2026-01-01', '')).resolves.toEqual(
-      expect.objectContaining({ timezone: 'UTC', summary: expect.objectContaining({ dayCount: 1 }) }),
+    await expect(
+      service.getTimeline('2026-01-01', '2026-01-01', ''),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        timezone: 'UTC',
+        summary: expect.objectContaining({ dayCount: 1 }),
+      }),
     );
   });
 
   it('returns price history statistics for consistent and mixed units', async () => {
-    const product = { id: 10, name: 'Rice', price: 5, priceUnit: ProductPriceUnit.KG } as Product;
+    const product = {
+      id: 10,
+      name: 'Rice',
+      price: 5,
+      priceUnit: ProductPriceUnit.KG,
+    } as Product;
     productPricingService.findProductOrFail.mockResolvedValue(product);
     productPricingService.ensureBaselineVersion.mockResolvedValue(null);
     productPricingService.resolvePriceAt.mockResolvedValue({
@@ -247,7 +267,12 @@ describe('StatisticsService', () => {
       },
     ] as ProductPriceVersion[];
     priceVersionRepo.find.mockResolvedValue(versions);
-    const result = await service.getProductPriceHistory(10, '2026-01-01', '2026-01-04', 'Europe/Paris');
+    const result = await service.getProductPriceHistory(
+      10,
+      '2026-01-01',
+      '2026-01-04',
+      'Europe/Paris',
+    );
     expect(result).toEqual(
       expect.objectContaining({
         timezone: 'Europe/Paris',
@@ -277,12 +302,19 @@ describe('StatisticsService', () => {
         priceUnit: ProductPriceUnit.UNIT,
       },
     ]);
-    await expect(service.getProductPriceHistory(10, '2026-01-01', '2026-01-04')).resolves.toEqual(
-      expect.objectContaining({ stats: expect.objectContaining({ hasMixedUnits: true, priceUnit: null }) }),
+    await expect(
+      service.getProductPriceHistory(10, '2026-01-01', '2026-01-04'),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        stats: expect.objectContaining({
+          hasMixedUnits: true,
+          priceUnit: null,
+        }),
+      }),
     );
-    await expect(service.getProductPriceHistory(10, '2026-01-03', '2026-01-02')).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(
+      service.getProductPriceHistory(10, '2026-01-03', '2026-01-02'),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('updates purchase exclusion and delegates to the timeline', async () => {
@@ -293,7 +325,10 @@ describe('StatisticsService', () => {
     await expect(
       service.updatePurchaseEventExclusion(
         1,
-        { excludedFromStats: true, exclusionReason: PurchaseExclusionReason.MANUAL } as any,
+        {
+          excludedFromStats: true,
+          exclusionReason: PurchaseExclusionReason.MANUAL,
+        } as any,
         '2026-01-01',
         '2026-01-01',
       ),
@@ -309,7 +344,7 @@ describe('StatisticsService', () => {
     event.expenseAmount = 0;
     await service.updatePurchaseEventExclusion(
       1,
-      { excludedFromStats: false } as any,
+      { excludedFromStats: false },
       '2026-01-01',
       '2026-01-01',
     );
@@ -321,24 +356,51 @@ describe('StatisticsService', () => {
       }),
     );
     event.expenseAmount = 2;
-    await service.updatePurchaseEventExclusion(1, { excludedFromStats: false } as any, '2026-01-01', '2026-01-01');
+    await service.updatePurchaseEventExclusion(
+      1,
+      { excludedFromStats: false },
+      '2026-01-01',
+      '2026-01-01',
+    );
     expect(event.pricingStatus).toBe(InventoryPurchasePricingStatus.COMPLETE);
     purchaseEventRepo.findOne.mockResolvedValue(null);
     await expect(
-      service.updatePurchaseEventExclusion(99, { excludedFromStats: false } as any, '2026-01-01', '2026-01-01'),
+      service.updatePurchaseEventExclusion(
+        99,
+        { excludedFromStats: false } as any,
+        '2026-01-01',
+        '2026-01-01',
+      ),
     ).rejects.toThrow(NotFoundException);
-    expect((service as any).resolvePurchaseEventPricingStatus(false, null)).toBe(
-      InventoryPurchasePricingStatus.INCOMPLETE,
-    );
+    expect(
+      (service as any).resolvePurchaseEventPricingStatus(false, null),
+    ).toBe(InventoryPurchasePricingStatus.INCOMPLETE);
   });
 
   it('corrects a price in a transaction and recalculates purchase events', async () => {
-    const product = { id: 10, name: 'Rice', price: 4, priceUnit: ProductPriceUnit.KG } as Product;
+    const product = {
+      id: 10,
+      name: 'Rice',
+      price: 4,
+      priceUnit: ProductPriceUnit.KG,
+    } as Product;
     productPricingService.findProductOrFail.mockResolvedValue(product);
     productPricingService.resolvePriceAt
-      .mockResolvedValueOnce({ price: 4, priceUnit: ProductPriceUnit.KG, activeVersion: null })
-      .mockResolvedValueOnce({ price: 6, priceUnit: ProductPriceUnit.KG, activeVersion: { id: 8 } })
-      .mockResolvedValue({ price: 6, priceUnit: ProductPriceUnit.KG, activeVersion: { id: 8 } });
+      .mockResolvedValueOnce({
+        price: 4,
+        priceUnit: ProductPriceUnit.KG,
+        activeVersion: null,
+      })
+      .mockResolvedValueOnce({
+        price: 6,
+        priceUnit: ProductPriceUnit.KG,
+        activeVersion: { id: 8 },
+      })
+      .mockResolvedValue({
+        price: 6,
+        priceUnit: ProductPriceUnit.KG,
+        activeVersion: { id: 8 },
+      });
     const freeEvent = purchase({
       id: 20,
       productId: 10,
@@ -357,7 +419,9 @@ describe('StatisticsService', () => {
       getMany: jest.fn().mockResolvedValue([freeEvent, paidEvent]),
     };
     managerPurchaseRepo.createQueryBuilder.mockReturnValue(query);
-    jest.spyOn(service, 'getProductPriceHistory').mockResolvedValue({ history: true } as never);
+    jest
+      .spyOn(service, 'getProductPriceHistory')
+      .mockResolvedValue({ history: true } as never);
 
     const result = await service.correctProductPrice(
       {
@@ -367,7 +431,7 @@ describe('StatisticsService', () => {
         effectiveFrom: '2026-01-01',
         effectiveTo: '2026-01-04',
         recalculatePurchases: true,
-      } as any,
+      },
       'UTC',
     );
     expect(result).toEqual({
@@ -389,7 +453,9 @@ describe('StatisticsService', () => {
         priceVersionId: 8,
       }),
     );
-    expect(productPricingService.createScheduledPriceVersion).toHaveBeenCalledTimes(2);
+    expect(
+      productPricingService.createScheduledPriceVersion,
+    ).toHaveBeenCalledTimes(2);
     expect(managerProductRepo.save).toHaveBeenCalledWith(product);
   });
 
@@ -402,21 +468,30 @@ describe('StatisticsService', () => {
       effectiveFrom: new Date('2026-01-01').toISOString(),
       effectiveTo: null,
     });
-    expect(helpers.buildPriceChanges(null, [point(1, 2, ProductPriceUnit.KG)])).toEqual([
+    expect(
+      helpers.buildPriceChanges(null, [point(1, 2, ProductPriceUnit.KG)]),
+    ).toEqual([
       expect.objectContaining({ previousPrice: null, absoluteDelta: null }),
     ]);
     expect(
-      helpers.buildPriceChanges(
-        point(0, 0, ProductPriceUnit.KG),
-        [point(1, 2, ProductPriceUnit.UNIT)],
-      )[0],
-    ).toEqual(expect.objectContaining({ absoluteDelta: null, relativeDeltaPct: null }));
+      helpers.buildPriceChanges(point(0, 0, ProductPriceUnit.KG), [
+        point(1, 2, ProductPriceUnit.UNIT),
+      ])[0],
+    ).toEqual(
+      expect.objectContaining({ absoluteDelta: null, relativeDeltaPct: null }),
+    );
     expect(helpers.buildPriceStats(null, [], null, null)).toEqual(
-      expect.objectContaining({ firstPrice: null, lastPrice: null, changeCount: 0 }),
+      expect.objectContaining({
+        firstPrice: null,
+        lastPrice: null,
+        changeCount: 0,
+      }),
     );
     expect(
       helpers.parseDateBoundary('2026-01-01', 'UTC', 'date', 'exclusiveEnd'),
     ).toEqual(new Date('2026-01-02T00:00:00.000Z'));
-    expect(() => helpers.validateDateLocal('2026-1-1', 'date')).toThrow(BadRequestException);
+    expect(() => helpers.validateDateLocal('2026-1-1', 'date')).toThrow(
+      BadRequestException,
+    );
   });
 });

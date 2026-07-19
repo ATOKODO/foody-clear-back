@@ -772,16 +772,25 @@ describe('InputDayService', () => {
       dateLocal: '2026-02-01',
       timezone: 'UTC',
     });
-    await expect(service.getInputWeek('2026-02-01', 'Europe/Paris')).resolves.toEqual(
+    await expect(
+      service.getInputWeek('2026-02-01', 'Europe/Paris'),
+    ).resolves.toEqual(
       expect.objectContaining({
         startDateLocal: '2026-02-01',
         endDateLocal: '2026-02-07',
-        days: expect.arrayContaining([{ dateLocal: '2026-02-07', timezone: 'Europe/Paris' }]),
+        days: expect.arrayContaining([
+          { dateLocal: '2026-02-07', timezone: 'Europe/Paris' },
+        ]),
       }),
     );
     expect(buildResponse).toHaveBeenCalledTimes(8);
 
-    const inputDay = { id: 1, dateLocal: '2026-02-01', manualTemplate: null, manualTemplateId: null };
+    const inputDay = {
+      id: 1,
+      dateLocal: '2026-02-01',
+      manualTemplate: null,
+      manualTemplateId: null,
+    };
     const inputDayRepo = {
       findOne: jest.fn().mockResolvedValue(inputDay),
       create: jest.fn((value) => value),
@@ -804,21 +813,33 @@ describe('InputDayService', () => {
       inputDayRepo,
       templateRepo,
     });
-    jest.spyOn(service as any, 'getDayContext').mockResolvedValue({ daySet: null });
-    jest.spyOn(service as any, 'buildInputDayResponse').mockResolvedValue({ ok: true });
+    jest
+      .spyOn(service as any, 'getDayContext')
+      .mockResolvedValue({ daySet: null });
+    jest
+      .spyOn(service as any, 'buildInputDayResponse')
+      .mockResolvedValue({ ok: true });
 
-    await expect(service.setTemplate('2026-02-01', { templateId: null } as any)).resolves.toEqual({ ok: true });
+    await expect(
+      service.setTemplate('2026-02-01', { templateId: null } as any),
+    ).resolves.toEqual({ ok: true });
     expect(inputDay.manualTemplateId).toBeNull();
     const selectedTemplate = { id: 4, items: [] };
     templateRepo.findOne.mockResolvedValue(selectedTemplate);
-    await expect(service.setTemplate('2026-02-01', { templateId: 4 } as any)).resolves.toEqual({ ok: true });
+    await expect(
+      service.setTemplate('2026-02-01', { templateId: 4 } as any),
+    ).resolves.toEqual({ ok: true });
     expect(inputDay.manualTemplateId).toBe(4);
     expect(inputDay.manualTemplate).toBe(selectedTemplate);
   });
 
   it('should cover template conversion and batched item creation', async () => {
     const template = { id: 3, items: [] };
-    const product = buildProduct({ id: 10, name: 'Chicken', quantityUnit: QuantityUnit.G });
+    const product = buildProduct({
+      id: 10,
+      name: 'Chicken',
+      quantityUnit: QuantityUnit.G,
+    });
     const templateItem = {
       id: 7,
       template,
@@ -841,7 +862,8 @@ describe('InputDayService', () => {
         if (entity?.name === 'InputDayItem') {
           return { createQueryBuilder: jest.fn().mockReturnValue(itemQuery) };
         }
-        if (entity?.name === 'TemplateItem') return { findOne: jest.fn().mockResolvedValue(templateItem) };
+        if (entity?.name === 'TemplateItem')
+          return { findOne: jest.fn().mockResolvedValue(templateItem) };
         throw new Error(`Unexpected repository ${entity?.name}`);
       }),
     };
@@ -853,10 +875,18 @@ describe('InputDayService', () => {
         ),
       },
     });
-    jest.spyOn(service as any, 'getDayContext').mockResolvedValue({ template, daySet: null });
-    jest.spyOn(service as any, 'findTemplateItemById').mockResolvedValue(templateItem);
-    jest.spyOn(service as any, 'createItemForContext').mockImplementation(createForContext);
-    jest.spyOn(service as any, 'buildInputDayResponse').mockResolvedValue({ converted: true });
+    jest
+      .spyOn(service as any, 'getDayContext')
+      .mockResolvedValue({ template, daySet: null });
+    jest
+      .spyOn(service as any, 'findTemplateItemById')
+      .mockResolvedValue(templateItem);
+    jest
+      .spyOn(service as any, 'createItemForContext')
+      .mockImplementation(createForContext);
+    jest
+      .spyOn(service as any, 'buildInputDayResponse')
+      .mockResolvedValue({ converted: true });
 
     await expect(
       service.convertTemplateItem('2026-02-01', 7, { inventoryId: 2 } as any),
@@ -876,11 +906,18 @@ describe('InputDayService', () => {
       dish: { id: 20, name: 'Soup' },
     };
     (service as any).findTemplateItemById.mockResolvedValue(dishItem);
-    const resolvedProduct = buildProduct({ id: 11, quantityUnit: QuantityUnit.G });
+    const resolvedProduct = buildProduct({
+      id: 11,
+      quantityUnit: QuantityUnit.G,
+    });
     (service as any).mealPrepService.resolveTemplateItemRequirements = jest
       .fn()
-      .mockResolvedValue(new Map([[11, { product: resolvedProduct, qtyNormalized: 100 }]]));
-    await service.convertTemplateItem('2026-02-01', 7, { inventoryId: 2 } as any);
+      .mockResolvedValue(
+        new Map([[11, { product: resolvedProduct, qtyNormalized: 100 }]]),
+      );
+    await service.convertTemplateItem('2026-02-01', 7, {
+      inventoryId: 2,
+    });
     expect(createForContext).toHaveBeenCalledTimes(2);
     expect(createForContext).toHaveBeenLastCalledWith(
       expect.anything(),
@@ -892,20 +929,28 @@ describe('InputDayService', () => {
 
     const dayContext = { template: null, daySet: null };
     (service as any).getDayContext.mockResolvedValue(dayContext);
-    await expect(service.convertTemplateItem('2026-02-01', 7, { inventoryId: 2 } as any)).rejects.toThrow(
-      NotFoundException,
-    );
-    (service as any).getDayContext.mockResolvedValue({ template, daySet: null });
-    (service as any).findTemplateItemById.mockResolvedValue({ ...templateItem, template: { id: 99 } });
-    await expect(service.convertTemplateItem('2026-02-01', 7, { inventoryId: 2 } as any)).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      service.convertTemplateItem('2026-02-01', 7, { inventoryId: 2 } as any),
+    ).rejects.toThrow(NotFoundException);
+    (service as any).getDayContext.mockResolvedValue({
+      template,
+      daySet: null,
+    });
+    (service as any).findTemplateItemById.mockResolvedValue({
+      ...templateItem,
+      template: { id: 99 },
+    });
+    await expect(
+      service.convertTemplateItem('2026-02-01', 7, { inventoryId: 2 } as any),
+    ).rejects.toThrow(NotFoundException);
 
     const context = { daySet: null };
     const batchService = createService();
     jest.spyOn(batchService as any, 'getDayContext').mockResolvedValue(context);
     jest.spyOn(batchService as any, 'getManager').mockReturnValue({});
-    jest.spyOn(batchService as any, 'createItemForContext').mockImplementation(async (_manager, _date, _context, dto) => dto as any);
+    jest
+      .spyOn(batchService as any, 'createItemForContext')
+      .mockImplementation(async (_manager, _date, _context, dto) => dto as any);
     await expect(
       batchService.createItems('2026-02-01', {
         items: [
@@ -920,7 +965,11 @@ describe('InputDayService', () => {
   });
 
   it('should cover external entry parsing, templates, availability, and validators', async () => {
-    const product = buildProduct({ id: 10, name: 'Chicken', quantityUnit: QuantityUnit.G });
+    const product = buildProduct({
+      id: 10,
+      name: 'Chicken',
+      quantityUnit: QuantityUnit.G,
+    });
     const templateItem = {
       id: 8,
       itemType: 'product',
@@ -937,25 +986,50 @@ describe('InputDayService', () => {
     (service as any).mealPrepService.resolveTemplateItemRequirements = jest
       .fn()
       .mockResolvedValue(new Map([[10, { product, qtyNormalized: 20 }]]));
-    (service as any).mealPrepService.buildResolvedProductPayload = jest.fn().mockResolvedValue([{ productId: 10 }]);
-    (service as any).mealPrepService.buildAggregateAvailability = jest.fn().mockResolvedValue({
-      stockAvailability: { enoughStock: true, totalAvailableNormalized: 25, requestedQtyNormalized: 20 },
-      stockByInventory: [],
-    });
-    await expect((service as any).buildInputDayTemplateItems(template, [inputItem])).resolves.toEqual([
-      expect.objectContaining({ id: 8, status: 'converted', convertedItemId: 99 }),
+    (service as any).mealPrepService.buildResolvedProductPayload = jest
+      .fn()
+      .mockReturnValue([{ productId: 10 }]);
+    (service as any).mealPrepService.buildAggregateAvailability = jest
+      .fn()
+      .mockResolvedValue({
+        stockAvailability: {
+          enoughStock: true,
+          totalAvailableNormalized: 25,
+          requestedQtyNormalized: 20,
+        },
+        stockByInventory: [],
+      });
+    await expect(
+      (service as any).buildInputDayTemplateItems(template, [inputItem]),
+    ).resolves.toEqual([
+      expect.objectContaining({
+        id: 8,
+        status: 'converted',
+        convertedItemId: 99,
+      }),
     ]);
-    await expect((service as any).buildInputDayTemplateItems(null, [])).resolves.toEqual([]);
-    expect((service as any).buildAvailabilityByProductId(
-      [10, 11],
-      [{ id: 1, name: 'Home' }, { id: 2, name: 'Office' }],
-      [{ productId: 10, inventoryId: 1, qtyOnHandNormalized: 20 }],
-    ).get(10)).toEqual(expect.objectContaining({ totalAvailableNormalized: 20 }));
+    await expect(
+      (service as any).buildInputDayTemplateItems(null, []),
+    ).resolves.toEqual([]);
+    expect(
+      (service as any)
+        .buildAvailabilityByProductId(
+          [10, 11],
+          [
+            { id: 1, name: 'Home' },
+            { id: 2, name: 'Office' },
+          ],
+          [{ productId: 10, inventoryId: 1, qtyOnHandNormalized: 20 }],
+        )
+        .get(10),
+    ).toEqual(expect.objectContaining({ totalAvailableNormalized: 20 }));
 
     const entryRepo = {
       create: jest.fn(() => ({})),
     };
-    const slotRepo = { findOne: jest.fn().mockResolvedValue({ id: 4, key: 'breakfast' }) };
+    const slotRepo = {
+      findOne: jest.fn().mockResolvedValue({ id: 4, key: 'breakfast' }),
+    };
     const manager = {
       getRepository: jest.fn((entity: { name?: string }) => {
         if (entity?.name === 'InputDayExternalEntry') return entryRepo;
@@ -976,11 +1050,22 @@ describe('InputDayService', () => {
         note: ' note ',
         paymentStatus: ExternalMealEntryPaymentStatus.PAID,
         priceAmount: 12,
-        nutritionValue: { energyKcal: 500, proteins: 30, carbs: 50, lipids: 20 },
+        nutritionValue: {
+          energyKcal: 500,
+          proteins: 30,
+          carbs: 50,
+          lipids: 20,
+        },
         slotId: 4,
       },
     );
-    expect(entry).toEqual(expect.objectContaining({ name: 'Restaurant', priceAmount: 12, slotId: 4 }));
+    expect(entry).toEqual(
+      expect.objectContaining({
+        name: 'Restaurant',
+        priceAmount: 12,
+        slotId: 4,
+      }),
+    );
     const freeEntry = await (service as any).buildExternalEntryForContext(
       manager,
       { id: 1, dateLocal: '2026-02-01' },
@@ -992,32 +1077,58 @@ describe('InputDayService', () => {
       },
     );
     expect(freeEntry.priceAmount).toBeNull();
-    await expect((service as any).buildExternalEntryForContext(manager, { id: 1 }, context, {
-      name: 'bad',
-      paymentStatus: 'bad',
-      nutritionValue: {},
-    })).rejects.toThrow(BadRequestException);
+    await expect(
+      (service as any).buildExternalEntryForContext(
+        manager,
+        { id: 1 },
+        context,
+        {
+          name: 'bad',
+          paymentStatus: 'bad',
+          nutritionValue: {},
+        },
+      ),
+    ).rejects.toThrow(BadRequestException);
 
-    expect((service as any).parseExternalPaymentStatus(ExternalMealEntryPaymentStatus.REFUNDED, 'status')).toBe(
-      ExternalMealEntryPaymentStatus.REFUNDED,
-    );
-    expect(() => (service as any).parseExternalPaymentStatus('bad', 'status')).toThrow(BadRequestException);
+    expect(
+      (service as any).parseExternalPaymentStatus(
+        ExternalMealEntryPaymentStatus.REFUNDED,
+        'status',
+      ),
+    ).toBe(ExternalMealEntryPaymentStatus.REFUNDED);
+    expect(() =>
+      (service as any).parseExternalPaymentStatus('bad', 'status'),
+    ).toThrow(BadRequestException);
     expect((service as any).parseNonNegativeNumber('0', 'number')).toBe(0);
-    expect(() => (service as any).parseNonNegativeNumber(-1, 'number')).toThrow(BadRequestException);
+    expect(() => (service as any).parseNonNegativeNumber(-1, 'number')).toThrow(
+      BadRequestException,
+    );
     expect((service as any).parseNullablePositiveInt('', 'id')).toBeNull();
     expect((service as any).parseNullablePositiveInt(2, 'id')).toBe(2);
     expect((service as any).parseNullableString(null, 'key')).toBeNull();
     expect((service as any).parseNullableString('  key ', 'key')).toBe('key');
     expect((service as any).parseNullableDateTime('', 'date')).toBeNull();
-    expect((service as any).parseNullableDateTime('2026-02-01T08:00:00Z', 'date')).toEqual(
-      new Date('2026-02-01T08:00:00.000Z'),
+    expect(
+      (service as any).parseNullableDateTime('2026-02-01T08:00:00Z', 'date'),
+    ).toEqual(new Date('2026-02-01T08:00:00.000Z'));
+    expect(() => (service as any).parseNullableDateTime('bad', 'date')).toThrow(
+      BadRequestException,
     );
-    expect(() => (service as any).parseNullableDateTime('bad', 'date')).toThrow(BadRequestException);
-    expect(() => (service as any).validateDateLocal('bad', 'date')).toThrow(BadRequestException);
-    expect((service as any).resolveInventoryIds({ inventoryIds: [1, 1, 2] })).toEqual([1, 2]);
-    expect((service as any).resolveInventoryIds({ inventoryId: 3 })).toEqual([3]);
-    expect(() => (service as any).resolveInventoryIds({})).toThrow(BadRequestException);
-    expect((service as any).parseSlotInput({ slotId: null, slotKey: ' breakfast ' })).toEqual({
+    expect(() => (service as any).validateDateLocal('bad', 'date')).toThrow(
+      BadRequestException,
+    );
+    expect(
+      (service as any).resolveInventoryIds({ inventoryIds: [1, 1, 2] }),
+    ).toEqual([1, 2]);
+    expect((service as any).resolveInventoryIds({ inventoryId: 3 })).toEqual([
+      3,
+    ]);
+    expect(() => (service as any).resolveInventoryIds({})).toThrow(
+      BadRequestException,
+    );
+    expect(
+      (service as any).parseSlotInput({ slotId: null, slotKey: ' breakfast ' }),
+    ).toEqual({
       hasSlotId: true,
       slotId: null,
       hasSlotKey: true,
@@ -1034,95 +1145,246 @@ describe('InputDayService', () => {
             findOne: jest.fn().mockResolvedValue({ id: 1, name: 'Home' }),
           };
         }
-        if (entity?.name === 'Slot') return { findOne: jest.fn().mockResolvedValue({ id: 4, key: 'breakfast' }) };
-        if (entity?.name === 'Template') return { findOne: jest.fn().mockResolvedValue({ id: 3, items: [] }) };
-        if (entity?.name === 'TemplateItem') return { findOne: jest.fn().mockResolvedValue({ id: 8 }) };
+        if (entity?.name === 'Slot')
+          return {
+            findOne: jest.fn().mockResolvedValue({ id: 4, key: 'breakfast' }),
+          };
+        if (entity?.name === 'Template')
+          return { findOne: jest.fn().mockResolvedValue({ id: 3, items: [] }) };
+        if (entity?.name === 'TemplateItem')
+          return { findOne: jest.fn().mockResolvedValue({ id: 8 }) };
         throw new Error(`Unexpected repository ${entity?.name}`);
       }),
     };
     const daySet = { slots: [{ id: 4, key: 'breakfast' }] };
-    await expect((service as any).resolveSlotSelection(manager, { daySet }, {
-      hasSlotId: true,
-      slotId: 4,
-      hasSlotKey: false,
-      slotKey: null,
-    })).resolves.toEqual({ slot: { id: 4, key: 'breakfast' }, slotKey: 'breakfast' });
-    await expect((service as any).resolveSlotSelection(manager, { daySet: null }, {
-      hasSlotId: true,
-      slotId: null,
-      hasSlotKey: false,
-      slotKey: null,
-    }, { slot: { id: 4 }, slotKey: 'old' })).resolves.toEqual({ slot: null, slotKey: null });
-    await expect((service as any).resolveSlotSelection(manager, { daySet: null }, {
-      hasSlotId: false,
-      slotId: null,
-      hasSlotKey: true,
-      slotKey: 'new',
-    }, { slot: null, slotKey: 'old' })).resolves.toEqual({ slot: null, slotKey: 'new' });
-    expect(() => (service as any).assertSlotMatchesContext(9, { daySet })).toThrow(BadRequestException);
-    expect(() => (service as any).assertSlotMatchesContext(9, { daySet: null })).not.toThrow();
-    await expect((service as any).findInventoryById(manager, 1)).resolves.toEqual({ id: 1, name: 'Home' });
-    await expect((service as any).findInventoriesByIds(manager, [1, 1])).resolves.toEqual(new Map([[1, { id: 1, name: 'Home' }]]));
-    await expect((service as any).findSlotById(manager, 4)).resolves.toEqual({ id: 4, key: 'breakfast' });
-    await expect((service as any).findTemplateById(3, manager)).resolves.toEqual({ id: 3, items: [] });
-    await expect((service as any).findTemplateItemById(8, manager)).resolves.toEqual({ id: 8 });
+    await expect(
+      (service as any).resolveSlotSelection(
+        manager,
+        { daySet },
+        {
+          hasSlotId: true,
+          slotId: 4,
+          hasSlotKey: false,
+          slotKey: null,
+        },
+      ),
+    ).resolves.toEqual({
+      slot: { id: 4, key: 'breakfast' },
+      slotKey: 'breakfast',
+    });
+    await expect(
+      (service as any).resolveSlotSelection(
+        manager,
+        { daySet: null },
+        {
+          hasSlotId: true,
+          slotId: null,
+          hasSlotKey: false,
+          slotKey: null,
+        },
+        { slot: { id: 4 }, slotKey: 'old' },
+      ),
+    ).resolves.toEqual({ slot: null, slotKey: null });
+    await expect(
+      (service as any).resolveSlotSelection(
+        manager,
+        { daySet: null },
+        {
+          hasSlotId: false,
+          slotId: null,
+          hasSlotKey: true,
+          slotKey: 'new',
+        },
+        { slot: null, slotKey: 'old' },
+      ),
+    ).resolves.toEqual({ slot: null, slotKey: 'new' });
+    expect(() =>
+      (service as any).assertSlotMatchesContext(9, { daySet }),
+    ).toThrow(BadRequestException);
+    expect(() =>
+      (service as any).assertSlotMatchesContext(9, { daySet: null }),
+    ).not.toThrow();
+    await expect(
+      (service as any).findInventoryById(manager, 1),
+    ).resolves.toEqual({ id: 1, name: 'Home' });
+    await expect(
+      (service as any).findInventoriesByIds(manager, [1, 1]),
+    ).resolves.toEqual(new Map([[1, { id: 1, name: 'Home' }]]));
+    await expect((service as any).findSlotById(manager, 4)).resolves.toEqual({
+      id: 4,
+      key: 'breakfast',
+    });
+    await expect(
+      (service as any).findTemplateById(3, manager),
+    ).resolves.toEqual({ id: 3, items: [] });
+    await expect(
+      (service as any).findTemplateItemById(8, manager),
+    ).resolves.toEqual({ id: 8 });
 
     const restore = jest.fn();
     const consume = jest.fn();
     service = createService({ inventoryStockPort: { restore, consume } });
     const transaction = {} as any;
     const currentProduct = buildProduct({ id: 10, quantityNormalized: 100 });
-    await (service as any).reconcileItemStockUpdate(transaction, {
-      id: 1,
-      inventoryId: 1,
-      inventory: { id: 1 },
-      product: currentProduct,
-      qtyNormalized: 100,
-    }, { inventoryId: 1, product: currentProduct, qtyNormalized: 150 });
+    await (service as any).reconcileItemStockUpdate(
+      transaction,
+      {
+        id: 1,
+        inventoryId: 1,
+        inventory: { id: 1 },
+        product: currentProduct,
+        qtyNormalized: 100,
+      },
+      { inventoryId: 1, product: currentProduct, qtyNormalized: 150 },
+    );
     expect(consume).toHaveBeenCalled();
-    await (service as any).reconcileItemStockUpdate(transaction, {
-      id: 1,
-      inventoryId: 1,
-      product: currentProduct,
-      qtyNormalized: 150,
-    }, { inventoryId: 1, product: currentProduct, qtyNormalized: 100 });
+    await (service as any).reconcileItemStockUpdate(
+      transaction,
+      {
+        id: 1,
+        inventoryId: 1,
+        product: currentProduct,
+        qtyNormalized: 150,
+      },
+      { inventoryId: 1, product: currentProduct, qtyNormalized: 100 },
+    );
     expect(restore).toHaveBeenCalled();
-    await (service as any).reconcileItemStockUpdate(transaction, {
-      id: 1,
-      inventoryId: 1,
-      product: currentProduct,
-      qtyNormalized: 100,
-    }, { inventoryId: 2, product: { ...currentProduct, id: 11 }, qtyNormalized: 50 });
-    expect(consume).toHaveBeenCalledWith(transaction, expect.objectContaining({ inventoryId: 2 }));
-    await expect((service as any).reconcileItemStockUpdate(transaction, {
-      id: 1,
-      inventoryId: null,
-      product: currentProduct,
-      qtyNormalized: 100,
-    }, { inventoryId: null, product: currentProduct, qtyNormalized: 200 })).rejects.toThrow(BadRequestException);
+    await (service as any).reconcileItemStockUpdate(
+      transaction,
+      {
+        id: 1,
+        inventoryId: 1,
+        product: currentProduct,
+        qtyNormalized: 100,
+      },
+      {
+        inventoryId: 2,
+        product: { ...currentProduct, id: 11 },
+        qtyNormalized: 50,
+      },
+    );
+    expect(consume).toHaveBeenCalledWith(
+      transaction,
+      expect.objectContaining({ inventoryId: 2 }),
+    );
+    await expect(
+      (service as any).reconcileItemStockUpdate(
+        transaction,
+        {
+          id: 1,
+          inventoryId: null,
+          product: currentProduct,
+          qtyNormalized: 100,
+        },
+        { inventoryId: null, product: currentProduct, qtyNormalized: 200 },
+      ),
+    ).rejects.toThrow(BadRequestException);
 
-    const nutrition = [{ nutritionKey: NutritionKey.PROTEIN, amount: 10, unit: NutritionUnit.G, reference: NutritionReference.PER_100G }];
-    const product = buildProduct({ id: 10, name: 'Chicken', quantityUnit: QuantityUnit.G, nutritionValues: nutrition as any });
-    expect((service as any).computeItemNutritionValue(product, 2)).toEqual(expect.objectContaining({ proteins: 0.2 }));
-    expect((service as any).extractNutritionTotals(nutrition)).toEqual({ proteins: 10 });
-    expect((service as any).aggregateNutrition([{ nutritionValue: { proteins: 2 } }])).toEqual(expect.objectContaining({ totals: { proteins: 2 } }));
-    expect((service as any).computeDeltaToTargets({ proteins: 12 }, { proteins: 10 })).toEqual({ proteins: 2 });
+    const nutrition = [
+      {
+        nutritionKey: NutritionKey.PROTEIN,
+        amount: 10,
+        unit: NutritionUnit.G,
+        reference: NutritionReference.PER_100G,
+      },
+    ];
+    const product = buildProduct({
+      id: 10,
+      name: 'Chicken',
+      quantityUnit: QuantityUnit.G,
+      nutritionValues: nutrition as any,
+    });
+    expect((service as any).computeItemNutritionValue(product, 2)).toEqual(
+      expect.objectContaining({ proteins: 0.2 }),
+    );
+    expect((service as any).extractNutritionTotals(nutrition)).toEqual({
+      proteins: 10,
+    });
+    expect(
+      (service as any).aggregateNutrition([
+        { nutritionValue: { proteins: 2 } },
+      ]),
+    ).toEqual(expect.objectContaining({ totals: { proteins: 2 } }));
+    expect(
+      (service as any).computeDeltaToTargets(
+        { proteins: 12 },
+        { proteins: 10 },
+      ),
+    ).toEqual({ proteins: 2 });
     expect((service as any).asNullableNutritionTotals({})).toBeNull();
     expect((service as any).roundNumber(1.236)).toBe(1.24);
-    expect((service as any).computeDayIndex('2026-02-01', '2026-02-03')).toBe(2);
-    expect((service as any).filterItemsByContext([{ id: 1 }] as any)).toEqual([{ id: 1 }]);
+    expect((service as any).computeDayIndex('2026-02-01', '2026-02-03')).toBe(
+      2,
+    );
+    expect((service as any).filterItemsByContext([{ id: 1 }] as any)).toEqual([
+      { id: 1 },
+    ]);
     expect((service as any).resolveCycleTargets(null)).toBeNull();
-    expect((service as any).resolveDayTargets({ daySet: null, cycleTargets: { proteins: 1 } }, null)).toEqual({ proteins: 1 });
-    expect((service as any).resolveDayTargetSource({ daySet: null, assignment: null })).toBe('none');
-    expect((service as any).resolveDayTargetSource({ daySet: null, assignment: {} })).toBe('cycle');
-    expect((service as any).toCatalogProductRecord(product)).toEqual(expect.objectContaining({ id: 10, name: 'Chicken' }));
-    expect((service as any).resolveStoredQtyNormalized({ product, qty: 2, qtyUnit: ProductQuantityInputUnit.G, qtyNormalized: null })).toBe(2);
-    expect((service as any).resolveStoredTemplateQtyNormalized({ product: null, qty: 2, qtyNormalized: null })).toBe(2);
-    expect((service as any).resolveOccurredAt({ occurredAt: '2026-02-01T00:00:00Z', insertedAt: new Date() })).toEqual(new Date('2026-02-01T00:00:00Z'));
-    expect((service as any).resolveTemplateSlotKeyForContext({ slot: null, slotKey: 'old' }, { daySet: null }, null)).toBe('old');
-    expect((service as any).buildTemplateOccurredAt('2026-02-01', { preferredTime: 'bad', slot: null }, null)).toEqual(new Date('2026-02-01T06:00:00.000Z'));
-    expect(() => (service as any).assertTemplateMatchesContext({ items: [{ slot: { id: 9 } }] }, { daySet: { slots: [{ id: 4 }] } })).toThrow(BadRequestException);
-    expect(() => (service as any).assertItemDate({ id: 1, inputDay: { dateLocal: '2026-02-02' } }, '2026-02-01')).toThrow(NotFoundException);
+    expect(
+      (service as any).resolveDayTargets(
+        { daySet: null, cycleTargets: { proteins: 1 } },
+        null,
+      ),
+    ).toEqual({ proteins: 1 });
+    expect(
+      (service as any).resolveDayTargetSource({
+        daySet: null,
+        assignment: null,
+      }),
+    ).toBe('none');
+    expect(
+      (service as any).resolveDayTargetSource({ daySet: null, assignment: {} }),
+    ).toBe('cycle');
+    expect((service as any).toCatalogProductRecord(product)).toEqual(
+      expect.objectContaining({ id: 10, name: 'Chicken' }),
+    );
+    expect(
+      (service as any).resolveStoredQtyNormalized({
+        product,
+        qty: 2,
+        qtyUnit: ProductQuantityInputUnit.G,
+        qtyNormalized: null,
+      }),
+    ).toBe(2);
+    expect(
+      (service as any).resolveStoredTemplateQtyNormalized({
+        product: null,
+        qty: 2,
+        qtyNormalized: null,
+      }),
+    ).toBe(2);
+    expect(
+      (service as any).resolveOccurredAt({
+        occurredAt: '2026-02-01T00:00:00Z',
+        insertedAt: new Date(),
+      }),
+    ).toEqual(new Date('2026-02-01T00:00:00Z'));
+    expect(
+      (service as any).resolveTemplateSlotKeyForContext(
+        { slot: null, slotKey: 'old' },
+        { daySet: null },
+        null,
+      ),
+    ).toBe('old');
+    expect(
+      (service as any).buildTemplateOccurredAt(
+        '2026-02-01',
+        { preferredTime: 'bad', slot: null },
+        null,
+      ),
+    ).toEqual(new Date('2026-02-01T06:00:00.000Z'));
+    expect(() =>
+      (service as any).assertTemplateMatchesContext(
+        { items: [{ slot: { id: 9 } }] },
+        { daySet: { slots: [{ id: 4 }] } },
+      ),
+    ).toThrow(BadRequestException);
+    expect(() =>
+      (service as any).assertItemDate(
+        { id: 1, inputDay: { dateLocal: '2026-02-02' } },
+        '2026-02-01',
+      ),
+    ).toThrow(NotFoundException);
   });
 
   it('should cover update inventory fallbacks and external entry transactions', async () => {
@@ -1145,11 +1407,15 @@ describe('InputDayService', () => {
         ),
       },
     });
-    jest.spyOn(noInventoryService as any, 'getDayContext').mockResolvedValue({ daySet: null });
-    jest.spyOn(noInventoryService as any, 'findItemOrFail').mockResolvedValue(noInventoryItem);
-    await expect(noInventoryService.updateItem('2026-02-01', 1, {} as any)).rejects.toThrow(
-      BadRequestException,
-    );
+    jest
+      .spyOn(noInventoryService as any, 'getDayContext')
+      .mockResolvedValue({ daySet: null });
+    jest
+      .spyOn(noInventoryService as any, 'findItemOrFail')
+      .mockResolvedValue(noInventoryItem);
+    await expect(
+      noInventoryService.updateItem('2026-02-01', 1, {} as any),
+    ).rejects.toThrow(BadRequestException);
 
     const itemRepo = {
       save: jest.fn(async (value) => value),
@@ -1171,18 +1437,22 @@ describe('InputDayService', () => {
       },
       inventoryStockPort: { restore: jest.fn(), consumeBest },
     });
-    jest.spyOn(updateService as any, 'getDayContext').mockResolvedValue({ daySet: null });
-    jest.spyOn(updateService as any, 'findItemOrFail').mockResolvedValue(existingInventoryItem);
-    jest.spyOn(updateService as any, 'findInventoriesByIds').mockResolvedValue(
-      new Map([[4, { id: 4, name: 'Main' }]]),
-    );
+    jest
+      .spyOn(updateService as any, 'getDayContext')
+      .mockResolvedValue({ daySet: null });
+    jest
+      .spyOn(updateService as any, 'findItemOrFail')
+      .mockResolvedValue(existingInventoryItem);
+    jest
+      .spyOn(updateService as any, 'findInventoriesByIds')
+      .mockResolvedValue(new Map([[4, { id: 4, name: 'Main' }]]));
     jest.spyOn(updateService as any, 'resolveSlotSelection').mockResolvedValue({
       slot: null,
       slotKey: null,
     });
-    await expect(updateService.updateItem('2026-02-01', 1, {} as any)).resolves.toBe(
-      existingInventoryItem,
-    );
+    await expect(
+      updateService.updateItem('2026-02-01', 1, {} as any),
+    ).resolves.toBe(existingInventoryItem);
     expect(consumeBest).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ inventoryIds: [4], preferredInventoryId: 4 }),
@@ -1204,20 +1474,34 @@ describe('InputDayService', () => {
     const externalContext = { daySet: null };
     const inputDay = { id: 2, dateLocal: '2026-02-01' };
     const externalEntry = { id: 7, inputDay };
-    jest.spyOn(externalService as any, 'getDayContext').mockResolvedValue(externalContext);
-    jest.spyOn(externalService as any, 'getOrCreateInputDay').mockResolvedValue(inputDay);
-    jest.spyOn(externalService as any, 'buildExternalEntryForContext').mockResolvedValue(externalEntry);
-    jest.spyOn(externalService as any, 'findExternalEntryOrFail').mockResolvedValue(externalEntry);
+    jest
+      .spyOn(externalService as any, 'getDayContext')
+      .mockResolvedValue(externalContext);
+    jest
+      .spyOn(externalService as any, 'getOrCreateInputDay')
+      .mockResolvedValue(inputDay);
+    jest
+      .spyOn(externalService as any, 'buildExternalEntryForContext')
+      .mockResolvedValue(externalEntry);
+    jest
+      .spyOn(externalService as any, 'findExternalEntryOrFail')
+      .mockResolvedValue(externalEntry);
     await expect(
       externalService.createExternalEntry('2026-02-01', {} as any),
     ).resolves.toBe(externalEntry);
 
     const nextInputDay = { id: 3, dateLocal: '2026-02-02' };
-    (externalService as any).findExternalEntryOrFail.mockResolvedValue(externalEntry);
+    (externalService as any).findExternalEntryOrFail.mockResolvedValue(
+      externalEntry,
+    );
     (externalService as any).getDayContext.mockResolvedValue(externalContext);
-    (externalService as any).getOrCreateInputDay.mockResolvedValue(nextInputDay);
+    (externalService as any).getOrCreateInputDay.mockResolvedValue(
+      nextInputDay,
+    );
     await expect(
-      externalService.updateExternalEntry('2026-02-01', 7, { dateLocal: '2026-02-02' } as any),
+      externalService.updateExternalEntry('2026-02-01', 7, {
+        dateLocal: '2026-02-02',
+      } as any),
     ).resolves.toBe(externalEntry);
     expect((externalService as any).getOrCreateInputDay).toHaveBeenCalledWith(
       '2026-02-02',
@@ -1252,19 +1536,32 @@ describe('InputDayService', () => {
       },
       inventoryStockPort: { consumeBest: jest.fn().mockResolvedValue(2) },
     });
-    jest.spyOn(itemService as any, 'getOrCreateInputDay').mockResolvedValue({ id: 1, dateLocal: '2026-02-01' });
-    jest.spyOn(itemService as any, 'findProductById').mockResolvedValue(catalogProduct);
-    jest.spyOn(itemService as any, 'findInventoriesByIds').mockResolvedValue(
-      new Map([[2, { id: 2, name: 'Main' }]]),
-    );
-    jest.spyOn(itemService as any, 'resolveSlotSelection').mockResolvedValue({ slot: null, slotKey: null });
-    jest.spyOn(itemService as any, 'findItemOrFail').mockResolvedValue({ id: 8 });
+    jest
+      .spyOn(itemService as any, 'getOrCreateInputDay')
+      .mockResolvedValue({ id: 1, dateLocal: '2026-02-01' });
+    jest
+      .spyOn(itemService as any, 'findProductById')
+      .mockResolvedValue(catalogProduct);
+    jest
+      .spyOn(itemService as any, 'findInventoriesByIds')
+      .mockResolvedValue(new Map([[2, { id: 2, name: 'Main' }]]));
+    jest
+      .spyOn(itemService as any, 'resolveSlotSelection')
+      .mockResolvedValue({ slot: null, slotKey: null });
+    jest
+      .spyOn(itemService as any, 'findItemOrFail')
+      .mockResolvedValue({ id: 8 });
     await expect(
       (itemService as any).createItemForContext(
         manager,
         '2026-02-01',
         { daySet: null },
-        { productId: 10, inventoryId: 2, qty: 1, qtyUnit: ProductQuantityInputUnit.G },
+        {
+          productId: 10,
+          inventoryId: 2,
+          qty: 1,
+          qtyUnit: ProductQuantityInputUnit.G,
+        },
         { occurredAt },
       ),
     ).resolves.toEqual({ id: 8 });
@@ -1344,7 +1641,7 @@ describe('InputDayService', () => {
         findOne: jest.fn().mockResolvedValue(null),
         ...overrides.templateRepo,
       } as never,
-      inventoryStockPort as never,
+      inventoryStockPort,
       {
         resolveTemplateItemRequirements: jest.fn(),
         buildResolvedProductPayload: jest.fn(),

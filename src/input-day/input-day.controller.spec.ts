@@ -104,12 +104,12 @@ describe('InputDayController', () => {
     expect(controller).toBeDefined();
   });
 
-  it('should delegate month requests to the service', () => {
+  it('should delegate month requests to the service', async () => {
     const useCase = (controller as any).getInputMonthUseCase as {
       execute: jest.Mock;
     };
 
-    controller.getInputMonth('2026-03-14', 'Europe/Paris');
+    await controller.getInputMonth('2026-03-14', 'Europe/Paris');
 
     expect(useCase.execute).toHaveBeenCalledWith('2026-03-14', 'Europe/Paris');
   });

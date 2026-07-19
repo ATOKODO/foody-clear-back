@@ -292,7 +292,11 @@ describe('InventoryService', () => {
     });
     expect(toSave).toHaveLength(1);
     expect(toSave[0]).toEqual(
-      expect.objectContaining({ inventoryId: 1, productId: 10, qtyOnHandNormalized: 100 }),
+      expect.objectContaining({
+        inventoryId: 1,
+        productId: 10,
+        qtyOnHandNormalized: 100,
+      }),
     );
 
     (service as any).queueReconciledRow({

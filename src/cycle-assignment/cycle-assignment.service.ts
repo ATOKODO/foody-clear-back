@@ -28,14 +28,20 @@ export class CycleAssignmentService {
   ) {}
 
   async create(dto: CreateCycleAssignmentDto): Promise<CycleAssignment> {
-    const startDateLocal = this.validateDateLocal(dto.startDateLocal, 'startDateLocal');
+    const startDateLocal = this.validateDateLocal(
+      dto.startDateLocal,
+      'startDateLocal',
+    );
 
     const cycle = await this.cycleRepo.findOne({ where: { id: dto.cycleId } });
     if (!cycle) {
       throw new NotFoundException(`Cycle with id ${dto.cycleId} not found`);
     }
 
-    const endDateLocal = this.computeAssignmentEndDateLocal(startDateLocal, cycle);
+    const endDateLocal = this.computeAssignmentEndDateLocal(
+      startDateLocal,
+      cycle,
+    );
     await this.ensureNoOverlap(startDateLocal, endDateLocal);
 
     const assignment = this.assignmentRepo.create({
@@ -52,15 +58,23 @@ export class CycleAssignmentService {
       relations: { cycle: true },
       order: { startDateLocal: 'ASC', id: 'ASC' },
     });
-    return assignments.map((assignment) => this.normalizeAssignment(assignment));
+    return assignments.map((assignment) =>
+      this.normalizeAssignment(assignment),
+    );
   }
 
   async getAssignmentsInRange(
     fromDateLocal: string,
     toDateLocal: string,
   ): Promise<CycleAssignment[]> {
-    const normalizedFromDateLocal = this.validateDateLocal(fromDateLocal, 'fromDateLocal');
-    const normalizedToDateLocal = this.validateDateLocal(toDateLocal, 'toDateLocal');
+    const normalizedFromDateLocal = this.validateDateLocal(
+      fromDateLocal,
+      'fromDateLocal',
+    );
+    const normalizedToDateLocal = this.validateDateLocal(
+      toDateLocal,
+      'toDateLocal',
+    );
     this.ensureDateRange(normalizedFromDateLocal, normalizedToDateLocal);
 
     const assignments = await this.assignmentRepo
@@ -75,7 +89,9 @@ export class CycleAssignmentService {
       .orderBy('assignment.startDateLocal', 'ASC')
       .addOrderBy('assignment.id', 'ASC')
       .getMany();
-    return assignments.map((assignment) => this.normalizeAssignment(assignment));
+    return assignments.map((assignment) =>
+      this.normalizeAssignment(assignment),
+    );
   }
 
   async findOne(id: number): Promise<CycleAssignment> {
@@ -89,7 +105,10 @@ export class CycleAssignmentService {
     return this.normalizeAssignment(assignment);
   }
 
-  async update(id: number, dto: UpdateCycleAssignmentDto): Promise<CycleAssignment> {
+  async update(
+    id: number,
+    dto: UpdateCycleAssignmentDto,
+  ): Promise<CycleAssignment> {
     const assignment = await this.findOne(id);
 
     const startDateLocal = dto.startDateLocal
@@ -98,7 +117,9 @@ export class CycleAssignmentService {
     let cycle = assignment.cycle;
 
     if (dto.cycleId != null) {
-      const nextCycle = await this.cycleRepo.findOne({ where: { id: dto.cycleId } });
+      const nextCycle = await this.cycleRepo.findOne({
+        where: { id: dto.cycleId },
+      });
       if (!nextCycle) {
         throw new NotFoundException(`Cycle with id ${dto.cycleId} not found`);
       }
@@ -106,7 +127,10 @@ export class CycleAssignmentService {
       assignment.cycle = cycle;
     }
 
-    const endDateLocal = this.computeAssignmentEndDateLocal(startDateLocal, cycle);
+    const endDateLocal = this.computeAssignmentEndDateLocal(
+      startDateLocal,
+      cycle,
+    );
     await this.ensureNoOverlap(startDateLocal, endDateLocal, assignment.id);
 
     assignment.startDateLocal = startDateLocal;
@@ -122,9 +146,15 @@ export class CycleAssignmentService {
     }
   }
 
-  private computeAssignmentEndDateLocal(startDateLocal: string, cycle: Cycle): string {
+  private computeAssignmentEndDateLocal(
+    startDateLocal: string,
+    cycle: Cycle,
+  ): string {
     const durationDays = resolveCycleDurationDays(cycle);
-    return CycleAssignmentAggregate.computeEndDateLocal(startDateLocal, durationDays);
+    return CycleAssignmentAggregate.computeEndDateLocal(
+      startDateLocal,
+      durationDays,
+    );
   }
 
   private normalizeAssignment(assignment: CycleAssignment): CycleAssignment {
@@ -142,7 +172,9 @@ export class CycleAssignmentService {
     const qb = this.assignmentRepo
       .createQueryBuilder('assignment')
       .where('assignment.startDateLocal <= :endDateLocal', { endDateLocal })
-      .andWhere('assignment.endDateLocal >= :startDateLocal', { startDateLocal });
+      .andWhere('assignment.endDateLocal >= :startDateLocal', {
+        startDateLocal,
+      });
 
     if (excludeId != null) {
       qb.andWhere('assignment.id != :excludeId', { excludeId });
@@ -159,14 +191,18 @@ export class CycleAssignmentService {
   private validateDateLocal(value: string, field: string): string {
     const dt = DateTime.fromISO(value);
     if (!dt.isValid || value.length !== 10) {
-      throw new BadRequestException(`${field} must be a local date in YYYY-MM-DD format`);
+      throw new BadRequestException(
+        `${field} must be a local date in YYYY-MM-DD format`,
+      );
     }
     return dt.toFormat('yyyy-LL-dd');
   }
 
   private ensureDateRange(startDateLocal: string, endDateLocal: string): void {
     if (endDateLocal < startDateLocal) {
-      throw new BadRequestException('endDateLocal must be greater than or equal to startDateLocal');
+      throw new BadRequestException(
+        'endDateLocal must be greater than or equal to startDateLocal',
+      );
     }
   }
 }

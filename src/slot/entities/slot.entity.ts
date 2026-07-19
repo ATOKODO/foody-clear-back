@@ -1,4 +1,10 @@
-import { Column, Entity, ManyToMany, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Column,
+  Entity,
+  ManyToMany,
+  OneToMany,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
 import { DaySet } from '../../day-set/entities/day-set.entity';
 import { NutritionValue } from '../../nutrition-value/entities/nutrition-value.entity';
 

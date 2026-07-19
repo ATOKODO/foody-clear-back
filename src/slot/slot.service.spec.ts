@@ -38,10 +38,14 @@ describe('SlotService', () => {
     repo.find.mockResolvedValue([slot]);
     repo.findOne.mockResolvedValue(slot);
     repo.delete.mockResolvedValue({ affected: 1 });
-    await expect(service.create({ key: 'lunch', title: 'Lunch' } as any)).resolves.toBe(slot);
+    await expect(
+      service.create({ key: 'lunch', title: 'Lunch' } as any),
+    ).resolves.toBe(slot);
     await expect(service.findAll()).resolves.toEqual([slot]);
     await expect(service.findOne(1)).resolves.toBe(slot);
-    await expect(service.update(1, { title: 'Midday' } as any)).resolves.toBe(slot);
+    await expect(service.update(1, { title: 'Midday' } as any)).resolves.toBe(
+      slot,
+    );
     expect(slot.title).toBe('Midday');
     await expect(service.remove(1)).resolves.toBeUndefined();
     repo.findOne.mockResolvedValue(null);

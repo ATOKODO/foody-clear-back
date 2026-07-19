@@ -9,4 +9,3 @@ export enum NutritionKey {
   FIBER = 'FIBER',
   SALT = 'SALT',
 }
-

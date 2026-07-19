@@ -2,12 +2,8 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 import { QuantityUnit } from 'src/product/enums/quantity-unit.enum';
 import { Product } from 'src/product/entities/product.entity';
-import { Inventory } from 'src/inventory/entities/inventory.entity';
-import { InventoryProduct } from 'src/inventory/entities/inventory-product.entity';
 import { PreparedDish } from './entities/prepared-dish.entity';
-import { PreparedDishItem } from './entities/prepared-dish-item.entity';
 import { PreparedMeal } from './entities/prepared-meal.entity';
-import { PreparedMealItem } from './entities/prepared-meal-item.entity';
 import { MealPrepService } from './meal-prep.service';
 
 describe('MealPrepService', () => {
@@ -119,7 +115,9 @@ describe('MealPrepService', () => {
       delete: jest.fn(),
     };
     productRepo = { find: jest.fn() };
-    inventoryRepo = { find: jest.fn().mockResolvedValue([{ id: 1, name: 'Home' }]) };
+    inventoryRepo = {
+      find: jest.fn().mockResolvedValue([{ id: 1, name: 'Home' }]),
+    };
     inventoryProductRepo = { find: jest.fn().mockResolvedValue([]) };
     shoppingListService = { create: jest.fn(async (value) => value) };
 
@@ -148,7 +146,9 @@ describe('MealPrepService', () => {
     await expect(
       service.createDish({
         name: '  Bowl ',
-        items: [{ productId: 1, qty: 2, qtyUnit: ProductQuantityInputUnit.UNIT }],
+        items: [
+          { productId: 1, qty: 2, qtyUnit: ProductQuantityInputUnit.UNIT },
+        ],
       } as any),
     ).resolves.toEqual(expect.objectContaining({ id: 10 }));
     expect(preparedDishRepo.create).toHaveBeenCalledWith(
@@ -226,7 +226,7 @@ describe('MealPrepService', () => {
     const dishRequirements = await service.resolveTemplateItemRequirements({
       itemType: 'dish',
       qty: 2,
-      dish: dish({ items: [{ ...dish().items[0], product }] as any }),
+      dish: dish({ items: [{ ...dish().items[0], product }] }),
     });
     expect(dishRequirements.get(3)?.qtyNormalized).toBe(200);
 
@@ -248,11 +248,11 @@ describe('MealPrepService', () => {
       service.resolveTemplateItemRequirements({ itemType: 'product', qty: 1 }),
     ).rejects.toThrow(BadRequestException);
 
-    const payload = await service.buildResolvedProductPayload(
+    const payload = service.buildResolvedProductPayload(
       new Map([
         [2, { product: unitProduct(), qtyNormalized: 120 }],
         [1, { product: massProduct(), qtyNormalized: 50 }],
-      ]) as any,
+      ]),
     );
     expect(payload.map((item) => item.productName)).toEqual(['Egg', 'Rice']);
     expect(payload[0].qty).toBe(2);
@@ -285,7 +285,7 @@ describe('MealPrepService', () => {
       new Map([
         [1, { product: massProduct(), qtyNormalized: 100 }],
         [2, { product: unitProduct(), qtyNormalized: 1 }],
-      ]) as any,
+      ]),
     );
     expect(result.availability).toEqual(
       expect.objectContaining({ isInStock: false, maxPreparations: 0 }),
@@ -295,9 +295,14 @@ describe('MealPrepService', () => {
       expect.objectContaining({ inventoryId: 1, qtyAvailableNormalized: 80 }),
       expect.objectContaining({ inventoryId: 2, qtyAvailableNormalized: 50 }),
     ]);
-    await expect(service.buildAggregateAvailability(new Map() as any)).resolves.toEqual(
+    await expect(
+      service.buildAggregateAvailability(new Map() as any),
+    ).resolves.toEqual(
       expect.objectContaining({
-        availability: expect.objectContaining({ isInStock: true, maxPreparations: 0 }),
+        availability: expect.objectContaining({
+          isInStock: true,
+          maxPreparations: 0,
+        }),
       }),
     );
   });
@@ -310,7 +315,10 @@ describe('MealPrepService', () => {
     await expect(
       service.createShoppingListFromDish(10, { name: '  Dish buys ' } as any),
     ).resolves.toEqual(
-      expect.objectContaining({ name: 'Dish buys', items: [expect.objectContaining({ productId: 1, qty: 1 })] }),
+      expect.objectContaining({
+        name: 'Dish buys',
+        items: [expect.objectContaining({ productId: 1, qty: 1 })],
+      }),
     );
     await expect(
       service.createShoppingListFromMeal(20, {} as any),
@@ -340,31 +348,50 @@ describe('MealPrepService', () => {
       service.createDish({ name: 'bad', items: [] } as any),
     ).rejects.toThrow(BadRequestException);
     await expect(
-      service.createDish({ name: 'bad', items: [{ productId: 99, qty: 1 }] } as any),
+      service.createDish({
+        name: 'bad',
+        items: [{ productId: 99, qty: 1 }],
+      } as any),
     ).rejects.toThrow(NotFoundException);
     await expect(
       service.createMeal({ name: 'bad', items: [] } as any),
     ).rejects.toThrow(BadRequestException);
     await expect(
-      service.createMeal({ name: 'bad', items: [{ itemType: 'product', qty: 1 }] } as any),
+      service.createMeal({
+        name: 'bad',
+        items: [{ itemType: 'product', qty: 1 }],
+      } as any),
     ).rejects.toThrow(BadRequestException);
     await expect(
-      service.createMeal({ name: 'bad', items: [{ itemType: 'dish', qty: 1 }] } as any),
+      service.createMeal({
+        name: 'bad',
+        items: [{ itemType: 'dish', qty: 1 }],
+      } as any),
     ).rejects.toThrow(BadRequestException);
 
     productRepo.find.mockResolvedValue([]);
     await expect(
-      service.createMeal({ name: 'bad', items: [{ itemType: 'product', productId: 99, qty: 1 }] } as any),
+      service.createMeal({
+        name: 'bad',
+        items: [{ itemType: 'product', productId: 99, qty: 1 }],
+      } as any),
     ).rejects.toThrow(NotFoundException);
     preparedDishRepo.find.mockResolvedValue([]);
     await expect(
-      service.createMeal({ name: 'bad', items: [{ itemType: 'dish', dishId: 99, qty: 1 }] } as any),
+      service.createMeal({
+        name: 'bad',
+        items: [{ itemType: 'dish', dishId: 99, qty: 1 }],
+      } as any),
     ).rejects.toThrow(NotFoundException);
 
     preparedDishRepo.findOne.mockResolvedValue(null);
-    await expect(service.findDishEntityOrFail(999)).rejects.toThrow(NotFoundException);
+    await expect(service.findDishEntityOrFail(999)).rejects.toThrow(
+      NotFoundException,
+    );
     preparedMealRepo.findOne.mockResolvedValue(null);
-    await expect(service.findMealEntityOrFail(999)).rejects.toThrow(NotFoundException);
+    await expect(service.findMealEntityOrFail(999)).rejects.toThrow(
+      NotFoundException,
+    );
 
     const missingDishMeal = meal({
       items: [{ id: 1, itemType: 'dish', qty: 1, dish: null }] as any,
@@ -400,16 +427,22 @@ describe('MealPrepService', () => {
 
     (service as any).getProductsByIdsOrFail.mockResolvedValue([]);
     await expect(
-      (service as any).buildMealItems([{ itemType: 'product', productId: 1, qty: 1 }]),
+      (service as any).buildMealItems([
+        { itemType: 'product', productId: 1, qty: 1 },
+      ]),
     ).rejects.toThrow(NotFoundException);
 
     jest
       .spyOn(service as any, 'findPreparedDishesByIdsOrFail')
       .mockResolvedValue([]);
     await expect(
-      (service as any).buildMealItems([{ itemType: 'dish', dishId: 1, qty: 1 }]),
+      (service as any).buildMealItems([
+        { itemType: 'dish', dishId: 1, qty: 1 },
+      ]),
     ).rejects.toThrow(NotFoundException);
 
-    expect((service as any).getDefaultInputUnit('ml')).toBe(ProductQuantityInputUnit.ML);
+    expect((service as any).getDefaultInputUnit('ml')).toBe(
+      ProductQuantityInputUnit.ML,
+    );
   });
 });

@@ -66,9 +66,7 @@ export function computeQtyNormalized(
 
   if (PORTION_UNITS.has(qtyUnit)) {
     const productPortionUnit = product.portionUnit as
-      | PortionUnit
-      | null
-      | undefined;
+      PortionUnit | null | undefined;
     if (
       !productPortionUnit ||
       productPortionUnit !== (qtyUnit as unknown as PortionUnit)

@@ -51,18 +51,36 @@ export class AddShoppingLists1785510000000 implements MigrationInterface {
       )
     `);
 
-    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_shopping_list_item_list_id" ON "shopping_list_item" ("shoppingListId")`);
-    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_shopping_list_item_product_id" ON "shopping_list_item" ("productId")`);
-    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_shopping_list_template_item_template_id" ON "shopping_list_template_item" ("templateId")`);
-    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_shopping_list_template_item_product_id" ON "shopping_list_template_item" ("productId")`);
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "IDX_shopping_list_item_list_id" ON "shopping_list_item" ("shoppingListId")`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "IDX_shopping_list_item_product_id" ON "shopping_list_item" ("productId")`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "IDX_shopping_list_template_item_template_id" ON "shopping_list_template_item" ("templateId")`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "IDX_shopping_list_template_item_product_id" ON "shopping_list_template_item" ("productId")`,
+    );
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_shopping_list_template_item_product_id"`);
-    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_shopping_list_template_item_template_id"`);
-    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_shopping_list_item_product_id"`);
-    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_shopping_list_item_list_id"`);
-    await queryRunner.query(`DROP TABLE IF EXISTS "shopping_list_template_item"`);
+    await queryRunner.query(
+      `DROP INDEX IF EXISTS "IDX_shopping_list_template_item_product_id"`,
+    );
+    await queryRunner.query(
+      `DROP INDEX IF EXISTS "IDX_shopping_list_template_item_template_id"`,
+    );
+    await queryRunner.query(
+      `DROP INDEX IF EXISTS "IDX_shopping_list_item_product_id"`,
+    );
+    await queryRunner.query(
+      `DROP INDEX IF EXISTS "IDX_shopping_list_item_list_id"`,
+    );
+    await queryRunner.query(
+      `DROP TABLE IF EXISTS "shopping_list_template_item"`,
+    );
     await queryRunner.query(`DROP TABLE IF EXISTS "shopping_list_template"`);
     await queryRunner.query(`DROP TABLE IF EXISTS "shopping_list_item"`);
     await queryRunner.query(`DROP TABLE IF EXISTS "shopping_list"`);

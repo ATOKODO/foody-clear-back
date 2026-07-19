@@ -42,10 +42,14 @@ describe('GenericProductService', () => {
     repo.find.mockResolvedValue([generic]);
     repo.findOne.mockResolvedValue(generic);
     repo.delete.mockResolvedValue({ affected: 1 });
-    await expect(service.create({ name: 'Basic' } as any)).resolves.toBe(generic);
+    await expect(service.create({ name: 'Basic' } as any)).resolves.toBe(
+      generic,
+    );
     await expect(service.findAll()).resolves.toEqual([generic]);
     await expect(service.findOne(1)).resolves.toBe(generic);
-    await expect(service.update(1, { name: 'Updated' } as any)).resolves.toBe(generic);
+    await expect(service.update(1, { name: 'Updated' } as any)).resolves.toBe(
+      generic,
+    );
     expect(generic.name).toBe('Updated');
     await expect(service.remove(1)).resolves.toBeUndefined();
     repo.findOne.mockResolvedValue(null);
