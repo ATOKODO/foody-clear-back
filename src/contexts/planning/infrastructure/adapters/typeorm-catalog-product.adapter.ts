@@ -11,11 +11,13 @@ import { asTypeOrmEntityManager } from 'src/shared/infrastructure/typeorm/typeor
 
 @Injectable()
 export class TypeOrmCatalogProductAdapter implements CatalogProductPort {
+  /** Creates a catalog adapter backed by the product repository. */
   constructor(
     @InjectRepository(Product)
     private readonly productRepo: Repository<Product>,
   ) {}
 
+  /** Loads and maps one product for planning, optionally inside a transaction. */
   async findById(
     productId: number,
     context?: TransactionContext,

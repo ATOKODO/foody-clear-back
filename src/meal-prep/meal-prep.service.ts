@@ -35,8 +35,19 @@ type ResolvedProductRequirement = {
   qtyNormalized: number;
 };
 
+type StockAvailabilityContext = {
+  inventories: Inventory[];
+  stockByProductId: Map<number, Map<number, number>>;
+};
+
+const MASS_QUANTITY_UNITS = new Set(['mg', 'g', 'kg']);
+const VOLUME_QUANTITY_UNITS = new Set(['ml', 'l']);
+
 @Injectable()
 export class MealPrepService {
+  /**
+   * Creates the service with repositories for recipes, stock, and shopping lists.
+   */
   constructor(
     @InjectRepository(PreparedDish)
     private readonly preparedDishRepo: Repository<PreparedDish>,
@@ -62,6 +73,9 @@ export class MealPrepService {
     private readonly shoppingListService: ShoppingListService,
   ) {}
 
+  /**
+   * Lists hydrated dishes while sharing one stock snapshot across all responses.
+   */
   async findAllDishes() {
     const dishes = await this.preparedDishRepo.find({
       relations: {
@@ -74,9 +88,30 @@ export class MealPrepService {
       order: { updatedAt: 'DESC', id: 'DESC' },
     });
 
-    return Promise.all(dishes.map((dish) => this.buildDishResponse(dish)));
+    if (!dishes.length) {
+      return [];
+    }
+
+    const requirementsByDish = await Promise.all(
+      dishes.map(
+        /** Resolves each hydrated dish without issuing another entity query. */
+        (dish) => this.resolveDishRequirements(dish, 1),
+      ),
+    );
+    const stockContext = await this.loadStockAvailabilityContext(
+      this.collectProductIds(requirementsByDish),
+    );
+
+    return dishes.map(
+      /** Formats each dish against the shared stock snapshot. */
+      (dish, index) =>
+        this.formatDishResponse(dish, requirementsByDish[index], stockContext),
+    );
   }
 
+  /**
+   * Validates and creates a prepared dish with normalized product quantities.
+   */
   async createDish(dto: CreatePreparedDishDto) {
     const dish = this.preparedDishRepo.create({
       name: this.parseRequiredString(dto.name, 'name'),
@@ -87,6 +122,9 @@ export class MealPrepService {
     return this.findDishOrFail(saved.id);
   }
 
+  /**
+   * Applies optional name and item replacements to an existing prepared dish.
+   */
   async updateDish(id: number, dto: UpdatePreparedDishDto) {
     const dish = await this.findPreparedDishEntityOrFail(id);
 
@@ -103,6 +141,9 @@ export class MealPrepService {
     return this.findDishOrFail(id);
   }
 
+  /**
+   * Deletes a prepared dish or reports an unknown identifier.
+   */
   async removeDish(id: number): Promise<void> {
     const result = await this.preparedDishRepo.delete(id);
     if (!result.affected) {
@@ -110,6 +151,9 @@ export class MealPrepService {
     }
   }
 
+  /**
+   * Converts a dish's resolved ingredients into a compatible shopping list.
+   */
   async createShoppingListFromDish(
     id: number,
     dto: CreateMealPrepShoppingListDto,
@@ -117,18 +161,15 @@ export class MealPrepService {
     const dish = await this.findPreparedDishEntityOrFail(id);
     const requirements = await this.resolveDishRequirements(dish, 1);
 
-    return this.shoppingListService.create({
-      name: dto.name?.trim() || `${dish.name} - achats`,
-      items: Array.from(requirements.values()).map(
-        ({ product, qtyNormalized }) => ({
-          productId: product.id,
-          qty: Math.max(1, Math.ceil(toProductUnits(product, qtyNormalized))),
-          qtyUnit: ProductQuantityInputUnit.UNIT,
-        }),
-      ),
-    });
+    return this.createShoppingListFromRequirements(
+      dto.name?.trim() || `${dish.name} - achats`,
+      requirements,
+    );
   }
 
+  /**
+   * Lists hydrated meals while sharing one stock snapshot across all responses.
+   */
   async findAllMeals() {
     const meals = await this.preparedMealRepo.find({
       relations: {
@@ -148,9 +189,30 @@ export class MealPrepService {
       order: { updatedAt: 'DESC', id: 'DESC' },
     });
 
-    return Promise.all(meals.map((meal) => this.buildMealResponse(meal)));
+    if (!meals.length) {
+      return [];
+    }
+
+    const requirementsByMeal = await Promise.all(
+      meals.map(
+        /** Resolves each hydrated meal without issuing another entity query. */
+        (meal) => this.resolveMealRequirements(meal, 1),
+      ),
+    );
+    const stockContext = await this.loadStockAvailabilityContext(
+      this.collectProductIds(requirementsByMeal),
+    );
+
+    return meals.map(
+      /** Formats each meal against the shared stock snapshot. */
+      (meal, index) =>
+        this.formatMealResponse(meal, requirementsByMeal[index], stockContext),
+    );
   }
 
+  /**
+   * Validates and creates a prepared meal from product and dish lines.
+   */
   async createMeal(dto: CreatePreparedMealDto) {
     const meal = this.preparedMealRepo.create({
       name: this.parseRequiredString(dto.name, 'name'),
@@ -161,6 +223,9 @@ export class MealPrepService {
     return this.findMealOrFail(saved.id);
   }
 
+  /**
+   * Applies optional name and line replacements to an existing prepared meal.
+   */
   async updateMeal(id: number, dto: UpdatePreparedMealDto) {
     const meal = await this.findPreparedMealEntityOrFail(id);
 
@@ -177,6 +242,9 @@ export class MealPrepService {
     return this.findMealOrFail(id);
   }
 
+  /**
+   * Deletes a prepared meal or reports an unknown identifier.
+   */
   async removeMeal(id: number): Promise<void> {
     const result = await this.preparedMealRepo.delete(id);
     if (!result.affected) {
@@ -184,6 +252,9 @@ export class MealPrepService {
     }
   }
 
+  /**
+   * Converts a meal's expanded ingredients into a compatible shopping list.
+   */
   async createShoppingListFromMeal(
     id: number,
     dto: CreateMealPrepShoppingListDto,
@@ -191,34 +262,43 @@ export class MealPrepService {
     const meal = await this.findPreparedMealEntityOrFail(id);
     const requirements = await this.resolveMealRequirements(meal, 1);
 
-    return this.shoppingListService.create({
-      name: dto.name?.trim() || `${meal.name} - achats`,
-      items: Array.from(requirements.values()).map(
-        ({ product, qtyNormalized }) => ({
-          productId: product.id,
-          qty: Math.max(1, Math.ceil(toProductUnits(product, qtyNormalized))),
-          qtyUnit: ProductQuantityInputUnit.UNIT,
-        }),
-      ),
-    });
+    return this.createShoppingListFromRequirements(
+      dto.name?.trim() || `${meal.name} - achats`,
+      requirements,
+    );
   }
 
+  /**
+   * Returns one dish in the enriched API response format.
+   */
   async findDishOrFail(id: number) {
     return this.buildDishResponse(await this.findPreparedDishEntityOrFail(id));
   }
 
+  /**
+   * Returns one hydrated dish entity for internal service composition.
+   */
   async findDishEntityOrFail(id: number) {
     return this.findPreparedDishEntityOrFail(id);
   }
 
+  /**
+   * Returns one meal in the enriched API response format.
+   */
   async findMealOrFail(id: number) {
     return this.buildMealResponse(await this.findPreparedMealEntityOrFail(id));
   }
 
+  /**
+   * Returns one hydrated meal entity for internal service composition.
+   */
   async findMealEntityOrFail(id: number) {
     return this.findPreparedMealEntityOrFail(id);
   }
 
+  /**
+   * Expands a product, dish, or meal template line into product requirements.
+   */
   async resolveTemplateItemRequirements(item: {
     itemType?: string | null;
     qty: number;
@@ -261,56 +341,116 @@ export class MealPrepService {
     ]);
   }
 
+  /**
+   * Converts normalized requirements into the stable product payload exposed by the API.
+   */
   buildResolvedProductPayload(
     requirements: Map<number, ResolvedProductRequirement>,
   ) {
     return Array.from(requirements.values())
-      .sort((left, right) =>
-        left.product.name.localeCompare(right.product.name, 'fr'),
+      .sort(
+        /** Keeps product output deterministic using the existing French collation. */
+        (left, right) =>
+          left.product.name.localeCompare(right.product.name, 'fr'),
       )
-      .map(({ product, qtyNormalized }) => {
-        const qtyUnit = this.getDefaultInputUnit(product.quantityUnit);
-        return {
-          productId: product.id,
-          productName: product.name,
-          qty: this.roundNumber(
-            this.denormalizeQty(product, qtyNormalized, qtyUnit),
-          ),
-          qtyUnit,
-          qtyNormalized: this.roundNumber(qtyNormalized),
-          product,
-        };
-      });
+      .map(
+        /** Converts one normalized requirement to its public product payload. */
+        ({ product, qtyNormalized }) => {
+          const qtyUnit = this.getDefaultInputUnit(product.quantityUnit);
+          return {
+            productId: product.id,
+            productName: product.name,
+            qty: this.roundNumber(
+              this.denormalizeQty(product, qtyNormalized, qtyUnit),
+            ),
+            qtyUnit,
+            qtyNormalized: this.roundNumber(qtyNormalized),
+            product,
+          };
+        },
+      );
   }
 
+  /**
+   * Loads a stock snapshot and computes aggregate availability for requirements.
+   */
   async buildAggregateAvailability(
     requirements: Map<number, ResolvedProductRequirement>,
   ) {
-    const productIds = Array.from(requirements.keys());
-    const inventories = await this.inventoryRepo.find({
-      order: { name: 'ASC', id: 'ASC' },
-    });
-    const inventoryProducts = productIds.length
-      ? await this.inventoryProductRepo.find({
-          where: { productId: In(productIds) },
-          relations: { inventory: true },
-        })
-      : [];
+    const stockContext = await this.loadStockAvailabilityContext(
+      requirements.keys(),
+    );
+    return this.calculateAggregateAvailability(requirements, stockContext);
+  }
+
+  /**
+   * Loads only the stock columns needed to evaluate availability for unique products.
+   */
+  private async loadStockAvailabilityContext(
+    productIds: Iterable<number>,
+  ): Promise<StockAvailabilityContext> {
+    const uniqueProductIds = Array.from(new Set(productIds));
+    const [inventories, inventoryProducts] = await Promise.all([
+      this.inventoryRepo.find({
+        select: { id: true, name: true },
+        order: { name: 'ASC', id: 'ASC' },
+      }),
+      uniqueProductIds.length
+        ? this.inventoryProductRepo.find({
+            where: { productId: In(uniqueProductIds) },
+            select: {
+              id: true,
+              inventoryId: true,
+              productId: true,
+              qtyOnHandNormalized: true,
+            },
+            loadEagerRelations: false,
+          })
+        : Promise.resolve([] as InventoryProduct[]),
+    ]);
 
     const stockByProductId = new Map<number, Map<number, number>>();
-    productIds.forEach((productId) =>
-      stockByProductId.set(productId, new Map()),
-    );
-    inventoryProducts.forEach((entry) => {
+    for (const entry of inventoryProducts) {
+      // The relation fallback keeps compatibility with already-hydrated callers and tests.
+      const inventoryId = entry.inventoryId ?? entry.inventory?.id;
+      if (inventoryId == null) {
+        continue;
+      }
       const inventoryMap =
         stockByProductId.get(entry.productId) ?? new Map<number, number>();
       inventoryMap.set(
-        entry.inventory.id,
-        (inventoryMap.get(entry.inventory.id) ?? 0) +
-          (entry.qtyOnHandNormalized ?? 0),
+        inventoryId,
+        (inventoryMap.get(inventoryId) ?? 0) + (entry.qtyOnHandNormalized ?? 0),
       );
       stockByProductId.set(entry.productId, inventoryMap);
-    });
+    }
+
+    return { inventories, stockByProductId };
+  }
+
+  /**
+   * Collects unique product identifiers from multiple requirement maps.
+   */
+  private collectProductIds(
+    requirementMaps: Array<Map<number, ResolvedProductRequirement>>,
+  ): number[] {
+    const productIds = new Set<number>();
+    for (const requirements of requirementMaps) {
+      for (const productId of requirements.keys()) {
+        productIds.add(productId);
+      }
+    }
+    return Array.from(productIds);
+  }
+
+  /**
+   * Computes aggregate and per-inventory availability from a reusable stock snapshot.
+   */
+  private calculateAggregateAvailability(
+    requirements: Map<number, ResolvedProductRequirement>,
+    stockContext: StockAvailabilityContext,
+  ) {
+    const { inventories, stockByProductId } = stockContext;
 
     let enoughStock = true;
     let requestedQtyNormalized = 0;
@@ -327,9 +467,10 @@ export class MealPrepService {
     for (const { product, qtyNormalized } of requirements.values()) {
       const productStockMap =
         stockByProductId.get(product.id) ?? new Map<number, number>();
-      const availableQtyNormalized = Array.from(
-        productStockMap.values(),
-      ).reduce((sum, value) => sum + value, 0);
+      let availableQtyNormalized = 0;
+      for (const value of productStockMap.values()) {
+        availableQtyNormalized += value;
+      }
       requestedQtyNormalized += qtyNormalized;
       totalAvailableNormalized += availableQtyNormalized;
       enoughStock =
@@ -356,24 +497,27 @@ export class MealPrepService {
       maxPreparations = 0;
     }
 
-    const stockByInventory = inventories.map((inventory) => {
-      let inventoryEnoughStock = true;
-      let inventoryTotalAvailable = 0;
-      for (const { product, qtyNormalized } of requirements.values()) {
-        const available =
-          stockByProductId.get(product.id)?.get(inventory.id) ?? 0;
-        inventoryTotalAvailable += available;
-        inventoryEnoughStock =
-          inventoryEnoughStock && available + 1e-6 >= qtyNormalized;
-      }
+    const stockByInventory = inventories.map(
+      /** Summarizes the same requirements within one inventory. */
+      (inventory) => {
+        let inventoryEnoughStock = true;
+        let inventoryTotalAvailable = 0;
+        for (const { product, qtyNormalized } of requirements.values()) {
+          const available =
+            stockByProductId.get(product.id)?.get(inventory.id) ?? 0;
+          inventoryTotalAvailable += available;
+          inventoryEnoughStock =
+            inventoryEnoughStock && available + 1e-6 >= qtyNormalized;
+        }
 
-      return {
-        inventoryId: inventory.id,
-        inventoryName: inventory.name,
-        qtyAvailableNormalized: this.roundNumber(inventoryTotalAvailable),
-        enoughStock: inventoryEnoughStock,
-      };
-    });
+        return {
+          inventoryId: inventory.id,
+          inventoryName: inventory.name,
+          qtyAvailableNormalized: this.roundNumber(inventoryTotalAvailable),
+          enoughStock: inventoryEnoughStock,
+        };
+      },
+    );
 
     return {
       availability: {
@@ -390,42 +534,108 @@ export class MealPrepService {
     };
   }
 
+  /**
+   * Enriches one dish while reusing hydrated relations and a single stock query set.
+   */
   private async buildDishResponse(dish: PreparedDish) {
-    const hydratedDish = await this.findPreparedDishEntityOrFail(dish.id);
+    const hydratedDish = this.hasHydratedDishItems(dish)
+      ? dish
+      : await this.findPreparedDishEntityOrFail(dish.id);
     const requirements = await this.resolveDishRequirements(hydratedDish, 1);
-    const resolvedProducts = this.buildResolvedProductPayload(requirements);
-    const stock = await this.buildAggregateAvailability(requirements);
+    const stockContext = await this.loadStockAvailabilityContext(
+      requirements.keys(),
+    );
+    return this.formatDishResponse(hydratedDish, requirements, stockContext);
+  }
 
+  /**
+   * Formats an enriched dish response without performing additional I/O.
+   */
+  private formatDishResponse(
+    dish: PreparedDish,
+    requirements: Map<number, ResolvedProductRequirement>,
+    stockContext: StockAvailabilityContext,
+  ) {
+    const resolvedProducts = this.buildResolvedProductPayload(requirements);
+    const stock = this.calculateAggregateAvailability(
+      requirements,
+      stockContext,
+    );
     return {
-      id: hydratedDish.id,
-      name: hydratedDish.name,
-      items: hydratedDish.items,
+      id: dish.id,
+      name: dish.name,
+      items: dish.items,
       resolvedProducts,
       availability: stock.availability,
-      createdAt: hydratedDish.createdAt,
-      updatedAt: hydratedDish.updatedAt,
+      createdAt: dish.createdAt,
+      updatedAt: dish.updatedAt,
     };
   }
 
+  /**
+   * Enriches one meal while reusing hydrated relations and a single stock query set.
+   */
   private async buildMealResponse(meal: PreparedMeal) {
-    const hydratedMeal = await this.findPreparedMealEntityOrFail(meal.id);
+    const hydratedMeal = this.hasHydratedMealItems(meal)
+      ? meal
+      : await this.findPreparedMealEntityOrFail(meal.id);
     const requirements = await this.resolveMealRequirements(hydratedMeal, 1);
-    const resolvedProducts = this.buildResolvedProductPayload(requirements);
-    const stock = await this.buildAggregateAvailability(requirements);
+    const stockContext = await this.loadStockAvailabilityContext(
+      requirements.keys(),
+    );
+    return this.formatMealResponse(hydratedMeal, requirements, stockContext);
+  }
 
+  /**
+   * Formats an enriched meal response without performing additional I/O.
+   */
+  private formatMealResponse(
+    meal: PreparedMeal,
+    requirements: Map<number, ResolvedProductRequirement>,
+    stockContext: StockAvailabilityContext,
+  ) {
+    const resolvedProducts = this.buildResolvedProductPayload(requirements);
+    const stock = this.calculateAggregateAvailability(
+      requirements,
+      stockContext,
+    );
     return {
-      id: hydratedMeal.id,
-      name: hydratedMeal.name,
-      items: hydratedMeal.items,
+      id: meal.id,
+      name: meal.name,
+      items: meal.items,
       resolvedProducts,
       availability: stock.availability,
-      createdAt: hydratedMeal.createdAt,
-      updatedAt: hydratedMeal.updatedAt,
+      createdAt: meal.createdAt,
+      updatedAt: meal.updatedAt,
     };
   }
 
+  /**
+   * Creates a shopping list payload from aggregated normalized requirements.
+   */
+  private createShoppingListFromRequirements(
+    name: string,
+    requirements: Map<number, ResolvedProductRequirement>,
+  ) {
+    return this.shoppingListService.create({
+      name,
+      items: Array.from(requirements.values()).map(
+        /** Converts each requirement to whole purchasable product units. */
+        ({ product, qtyNormalized }) => ({
+          productId: product.id,
+          qty: Math.max(1, Math.ceil(toProductUnits(product, qtyNormalized))),
+          qtyUnit: ProductQuantityInputUnit.UNIT,
+        }),
+      ),
+    });
+  }
+
+  /**
+   * Validates dish lines, resolves products once, and builds normalized entities.
+   */
   private async buildDishItems(items: PreparedDishItemInputDto[]) {
     const normalizedItems = items.filter(
+      /** Keeps only DTO lines with a positive numeric quantity. */
       (item) => item && Number(item.qty) > 0,
     );
     if (!normalizedItems.length) {
@@ -435,33 +645,46 @@ export class MealPrepService {
     }
 
     const products = await this.getProductsByIdsOrFail(
-      normalizedItems.map((item) => item.productId),
+      normalizedItems.map(
+        /** Selects the product identifier needed for the batch query. */
+        (item) => item.productId,
+      ),
     );
     const productById = new Map(
-      products.map((product) => [product.id, product]),
+      products.map(
+        /** Indexes loaded products for constant-time line resolution. */
+        (product) => [product.id, product],
+      ),
     );
 
-    return normalizedItems.map((item) => {
-      const product = productById.get(item.productId);
-      if (!product) {
-        throw new NotFoundException(
-          `Product with id ${item.productId} not found`,
-        );
-      }
-      const qtyUnit =
-        item.qtyUnit ?? this.getDefaultInputUnit(product.quantityUnit);
-      return this.preparedDishItemRepo.create({
-        productId: product.id,
-        product,
-        qty: item.qty,
-        qtyUnit,
-        qtyNormalized: computeQtyNormalized(product, item.qty, qtyUnit),
-      });
-    });
+    return normalizedItems.map(
+      /** Builds one persisted dish item with a normalized quantity. */
+      (item) => {
+        const product = productById.get(item.productId);
+        if (!product) {
+          throw new NotFoundException(
+            `Product with id ${item.productId} not found`,
+          );
+        }
+        const qtyUnit =
+          item.qtyUnit ?? this.getDefaultInputUnit(product.quantityUnit);
+        return this.preparedDishItemRepo.create({
+          productId: product.id,
+          product,
+          qty: item.qty,
+          qtyUnit,
+          qtyNormalized: computeQtyNormalized(product, item.qty, qtyUnit),
+        });
+      },
+    );
   }
 
+  /**
+   * Validates mixed meal lines and resolves all referenced products and dishes in batches.
+   */
   private async buildMealItems(items: PreparedMealItemInputDto[]) {
     const normalizedItems = items.filter(
+      /** Keeps only DTO lines with a positive numeric quantity. */
       (item) => item && Number(item.qty) > 0,
     );
     if (!normalizedItems.length) {
@@ -470,15 +693,23 @@ export class MealPrepService {
 
     const productIds = normalizedItems
       .filter(
+        /** Selects valid product-backed lines for batch loading. */
         (item) =>
           item.itemType === 'product' && typeof item.productId === 'number',
       )
-      .map((item) => item.productId as number);
+      .map(
+        /** Extracts a validated product identifier. */
+        (item) => item.productId as number,
+      );
     const dishIds = normalizedItems
       .filter(
+        /** Selects valid dish-backed lines for batch loading. */
         (item) => item.itemType === 'dish' && typeof item.dishId === 'number',
       )
-      .map((item) => item.dishId as number);
+      .map(
+        /** Extracts a validated dish identifier. */
+        (item) => item.dishId as number,
+      );
 
     const [products, dishes] = await Promise.all([
       productIds.length
@@ -489,61 +720,75 @@ export class MealPrepService {
         : Promise.resolve([]),
     ]);
     const productById = new Map(
-      products.map((product) => [product.id, product]),
+      products.map(
+        /** Indexes loaded products for constant-time line resolution. */
+        (product) => [product.id, product],
+      ),
     );
-    const dishById = new Map(dishes.map((dish) => [dish.id, dish]));
+    const dishById = new Map(
+      dishes.map(
+        /** Indexes loaded dishes for constant-time line resolution. */
+        (dish) => [dish.id, dish],
+      ),
+    );
 
-    return normalizedItems.map((item) => {
-      if (item.itemType === 'product') {
-        if (typeof item.productId !== 'number') {
+    return normalizedItems.map(
+      /** Builds the correct persisted entity shape for one mixed meal line. */
+      (item) => {
+        if (item.itemType === 'product') {
+          if (typeof item.productId !== 'number') {
+            throw new BadRequestException(
+              'Prepared meal product item requires productId',
+            );
+          }
+          const product = productById.get(item.productId);
+          if (!product) {
+            throw new NotFoundException(
+              `Product with id ${item.productId} not found`,
+            );
+          }
+          const qtyUnit =
+            item.qtyUnit ?? this.getDefaultInputUnit(product.quantityUnit);
+          return this.preparedMealItemRepo.create({
+            itemType: 'product',
+            productId: product.id,
+            product,
+            dishId: null,
+            dish: null,
+            qty: item.qty,
+            qtyUnit,
+            qtyNormalized: computeQtyNormalized(product, item.qty, qtyUnit),
+          });
+        }
+
+        if (typeof item.dishId !== 'number') {
           throw new BadRequestException(
-            'Prepared meal product item requires productId',
+            'Prepared meal dish item requires dishId',
           );
         }
-        const product = productById.get(item.productId);
-        if (!product) {
+        const dish = dishById.get(item.dishId);
+        if (!dish) {
           throw new NotFoundException(
-            `Product with id ${item.productId} not found`,
+            `PreparedDish with id ${item.dishId} not found`,
           );
         }
-        const qtyUnit =
-          item.qtyUnit ?? this.getDefaultInputUnit(product.quantityUnit);
         return this.preparedMealItemRepo.create({
-          itemType: 'product',
-          productId: product.id,
-          product,
-          dishId: null,
-          dish: null,
+          itemType: 'dish',
+          productId: null,
+          product: null,
+          dishId: dish.id,
+          dish,
           qty: item.qty,
-          qtyUnit,
-          qtyNormalized: computeQtyNormalized(product, item.qty, qtyUnit),
+          qtyUnit: item.qtyUnit ?? ProductQuantityInputUnit.UNIT,
+          qtyNormalized: item.qty,
         });
-      }
-
-      if (typeof item.dishId !== 'number') {
-        throw new BadRequestException(
-          'Prepared meal dish item requires dishId',
-        );
-      }
-      const dish = dishById.get(item.dishId);
-      if (!dish) {
-        throw new NotFoundException(
-          `PreparedDish with id ${item.dishId} not found`,
-        );
-      }
-      return this.preparedMealItemRepo.create({
-        itemType: 'dish',
-        productId: null,
-        product: null,
-        dishId: dish.id,
-        dish,
-        qty: item.qty,
-        qtyUnit: item.qtyUnit ?? ProductQuantityInputUnit.UNIT,
-        qtyNormalized: item.qty,
-      });
-    });
+      },
+    );
   }
 
+  /**
+   * Expands a dish into aggregated product requirements at the requested multiplier.
+   */
   private async resolveDishRequirements(
     dish: PreparedDish,
     multiplier: number,
@@ -568,6 +813,9 @@ export class MealPrepService {
     return requirements;
   }
 
+  /**
+   * Recursively expands meal product and dish lines into product requirements.
+   */
   private async resolveMealRequirements(
     meal: PreparedMeal,
     multiplier: number,
@@ -588,8 +836,10 @@ export class MealPrepService {
           item.dish,
           item.qty * multiplier,
         );
-        nested.forEach(({ product, qtyNormalized }) =>
-          this.appendRequirement(requirements, product, qtyNormalized),
+        nested.forEach(
+          /** Merges each nested dish requirement into the parent meal. */
+          ({ product, qtyNormalized }) =>
+            this.appendRequirement(requirements, product, qtyNormalized),
         );
         continue;
       }
@@ -610,11 +860,14 @@ export class MealPrepService {
     return requirements;
   }
 
+  /**
+   * Adds a normalized product quantity to an aggregation map.
+   */
   private appendRequirement(
     target: Map<number, ResolvedProductRequirement>,
     product: Product,
     qtyNormalized: number,
-  ) {
+  ): void {
     const current = target.get(product.id);
     target.set(product.id, {
       product,
@@ -622,21 +875,35 @@ export class MealPrepService {
     });
   }
 
+  /**
+   * Checks whether every dish line already includes its product relation.
+   */
   private hasHydratedDishItems(dish: PreparedDish | null | undefined): boolean {
     return (
-      Array.isArray(dish?.items) && dish.items.every((item) => !!item.product)
-    );
-  }
-
-  private hasHydratedMealItems(meal: PreparedMeal | null | undefined): boolean {
-    return (
-      Array.isArray(meal?.items) &&
-      meal.items.every((item) =>
-        item.itemType === 'dish' ? !!item.dish : !!item.product,
+      Array.isArray(dish?.items) &&
+      dish.items.every(
+        /** Confirms that a dish line already contains its required product. */
+        (item) => !!item.product,
       )
     );
   }
 
+  /**
+   * Checks whether every meal line already includes its required nested relation.
+   */
+  private hasHydratedMealItems(meal: PreparedMeal | null | undefined): boolean {
+    return (
+      Array.isArray(meal?.items) &&
+      meal.items.every(
+        /** Confirms that each meal line has the relation matching its type. */
+        (item) => (item.itemType === 'dish' ? !!item.dish : !!item.product),
+      )
+    );
+  }
+
+  /**
+   * Loads one dish with the relations required for calculation and API output.
+   */
   private async findPreparedDishEntityOrFail(id: number) {
     const dish = await this.preparedDishRepo.findOne({
       where: { id },
@@ -654,6 +921,9 @@ export class MealPrepService {
     return dish;
   }
 
+  /**
+   * Loads one meal with nested dishes and products required for expansion.
+   */
   private async findPreparedMealEntityOrFail(id: number) {
     const meal = await this.preparedMealRepo.findOne({
       where: { id },
@@ -678,18 +948,26 @@ export class MealPrepService {
     return meal;
   }
 
+  /**
+   * Validates dish identifiers using a lightweight batch query.
+   */
   private async findPreparedDishesByIdsOrFail(ids: number[]) {
     const uniqueIds = Array.from(new Set(ids));
     const dishes = await this.preparedDishRepo.find({
       where: { id: In(uniqueIds) },
-      relations: {
-        items: {
-          product: true,
-        },
-      },
+      select: { id: true },
+      loadEagerRelations: false,
     });
-    const foundIds = new Set(dishes.map((dish) => dish.id));
-    const missing = uniqueIds.filter((id) => !foundIds.has(id));
+    const foundIds = new Set(
+      dishes.map(
+        /** Indexes each loaded dish identifier for validation. */
+        (dish) => dish.id,
+      ),
+    );
+    const missing = uniqueIds.filter(
+      /** Retains requested dish identifiers absent from the query result. */
+      (id) => !foundIds.has(id),
+    );
     if (missing.length) {
       throw new NotFoundException(
         `PreparedDish with id ${missing.join(', ')} not found`,
@@ -698,13 +976,34 @@ export class MealPrepService {
     return dishes;
   }
 
+  /**
+   * Loads calculation fields for unique products and reports all missing identifiers.
+   */
   private async getProductsByIdsOrFail(ids: number[]) {
     const uniqueIds = Array.from(new Set(ids));
     const products = await this.productRepo.find({
       where: { id: In(uniqueIds) },
+      select: {
+        id: true,
+        name: true,
+        quantityUnit: true,
+        quantityNormalized: true,
+        portionCount: true,
+        portionUnit: true,
+        portionQuantityNormalized: true,
+      },
+      loadEagerRelations: false,
     });
-    const foundIds = new Set(products.map((product) => product.id));
-    const missing = uniqueIds.filter((id) => !foundIds.has(id));
+    const foundIds = new Set(
+      products.map(
+        /** Indexes each loaded product identifier for validation. */
+        (product) => product.id,
+      ),
+    );
+    const missing = uniqueIds.filter(
+      /** Retains requested product identifiers absent from the query result. */
+      (id) => !foundIds.has(id),
+    );
     if (missing.length) {
       throw new NotFoundException(
         `Product with id ${missing.join(', ')} not found`,
@@ -713,6 +1012,9 @@ export class MealPrepService {
     return products;
   }
 
+  /**
+   * Trims a required text field and rejects empty or non-string values.
+   */
   private parseRequiredString(value: unknown, field: string): string {
     if (typeof value !== 'string' || value.trim() === '') {
       throw new BadRequestException(`${field} must be a non-empty string`);
@@ -721,22 +1023,24 @@ export class MealPrepService {
     return value.trim();
   }
 
+  /**
+   * Selects the API input unit that matches a product's normalized quantity family.
+   */
   private getDefaultInputUnit(quantityUnit: string | null) {
-    if (
-      quantityUnit === 'mg' ||
-      quantityUnit === 'g' ||
-      quantityUnit === 'kg'
-    ) {
+    if (quantityUnit && MASS_QUANTITY_UNITS.has(quantityUnit)) {
       return ProductQuantityInputUnit.G;
     }
 
-    if (quantityUnit === 'ml' || quantityUnit === 'l') {
+    if (quantityUnit && VOLUME_QUANTITY_UNITS.has(quantityUnit)) {
       return ProductQuantityInputUnit.ML;
     }
 
     return ProductQuantityInputUnit.UNIT;
   }
 
+  /**
+   * Converts normalized stock back to the response unit selected for a product.
+   */
   private denormalizeQty(
     product: Product,
     qtyNormalized: number,
@@ -751,7 +1055,10 @@ export class MealPrepService {
     return toProductUnits(product, qtyNormalized);
   }
 
-  private roundNumber(value: number) {
+  /**
+   * Rounds calculated quantities to the two decimals exposed by the API.
+   */
+  private roundNumber(value: number): number {
     return Math.round(value * 100) / 100;
   }
 }

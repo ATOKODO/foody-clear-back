@@ -1,4 +1,5 @@
 export class TemplateCompatibilityPolicy {
+  /** Returns unique template slot identifiers that are not allowed by a target. */
   static getInvalidSlotIds(
     templateSlotIds: Array<number | null | undefined>,
     allowedSlotIds: Array<number | null | undefined>,

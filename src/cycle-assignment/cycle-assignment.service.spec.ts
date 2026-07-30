@@ -135,6 +135,7 @@ describe('CycleAssignmentService', () => {
       durationType: CycleDurationType.SEMAINE,
     } as Cycle;
     const qb = {
+      select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       getOne: jest.fn().mockResolvedValue(null),
@@ -176,6 +177,7 @@ describe('CycleAssignmentService', () => {
       durationType: CycleDurationType.SEMAINE,
     } as Cycle;
     const qb = {
+      select: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       getOne: jest.fn().mockResolvedValue(null),

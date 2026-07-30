@@ -9,6 +9,7 @@ import { Template } from 'src/template/entities/template.entity';
 
 @Injectable()
 export class DaySetService {
+  /** Initializes the repositories used to persist day sets and their relations. */
   constructor(
     @InjectRepository(DaySet)
     private readonly daySetRepo: Repository<DaySet>,
@@ -20,6 +21,7 @@ export class DaySetService {
     private readonly templateRepo: Repository<Template>,
   ) {}
 
+  /** Creates a day set after resolving its optional slots and template. */
   async create(createDaySetDto: CreateDaySetDto): Promise<DaySet> {
     const { slotIds, templateId, ...payload } = createDaySetDto;
     const slots = slotIds?.length
@@ -38,10 +40,12 @@ export class DaySetService {
     return this.daySetRepo.save(daySet);
   }
 
+  /** Returns every day set with the relations configured by the entity metadata. */
   findAll(): Promise<DaySet[]> {
     return this.daySetRepo.find();
   }
 
+  /** Returns one day set or raises a not-found error for an unknown identifier. */
   async findOne(id: number): Promise<DaySet> {
     const daySet = await this.daySetRepo.findOne({ where: { id } });
     if (!daySet) {
@@ -50,6 +54,7 @@ export class DaySetService {
     return daySet;
   }
 
+  /** Applies a partial day-set update while preserving omitted associations. */
   async update(id: number, updateDaySetDto: UpdateDaySetDto): Promise<DaySet> {
     const daySet = await this.findOne(id);
     const { slotIds, templateId, ...payload } = updateDaySetDto;
@@ -67,6 +72,7 @@ export class DaySetService {
     return this.daySetRepo.save(daySet);
   }
 
+  /** Deletes a day set and reports when the requested identifier does not exist. */
   async remove(id: number): Promise<void> {
     const result = await this.daySetRepo.delete(id);
     if (result.affected === 0) {
@@ -74,7 +80,12 @@ export class DaySetService {
     }
   }
 
+  /** Resolves unique slot identifiers in display order and rejects missing slots. */
   private async getSlotsByIdsOrFail(slotIds: number[]): Promise<Slot[]> {
+    if (slotIds.length === 0) {
+      return [];
+    }
+
     const uniqueIds = Array.from(new Set(slotIds));
     const slots = await this.slotRepo.find({
       where: { id: In(uniqueIds) },
@@ -82,8 +93,16 @@ export class DaySetService {
     });
 
     if (slots.length !== uniqueIds.length) {
-      const foundIds = new Set(slots.map((slot) => slot.id));
-      const missingIds = uniqueIds.filter((id) => !foundIds.has(id));
+      const foundIds = new Set(
+        slots.map(
+          /** Extracts each resolved slot identifier for the missing-id check. */
+          (slot) => slot.id,
+        ),
+      );
+      const missingIds = uniqueIds.filter(
+        /** Retains only requested identifiers that were not returned by the query. */
+        (id) => !foundIds.has(id),
+      );
       throw new NotFoundException(
         `Slot(s) with id(s) ${missingIds.join(', ')} not found`,
       );
@@ -92,6 +111,7 @@ export class DaySetService {
     return slots;
   }
 
+  /** Loads a template with the item-slot data exposed through a day set. */
   private async getTemplateByIdOrFail(templateId: number): Promise<Template> {
     const template = await this.templateRepo.findOne({
       where: { id: templateId },

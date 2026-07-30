@@ -14,8 +14,6 @@ describe('StatisticsService', () => {
   let dataSource: { transaction: jest.Mock };
   let purchaseEventRepo: Record<string, jest.Mock>;
   let externalEntryRepo: Record<string, jest.Mock>;
-  let productRepo: Record<string, jest.Mock>;
-  let priceVersionRepo: Record<string, jest.Mock>;
   let inputDayService: Record<string, jest.Mock>;
   let productPricingService: Record<string, jest.Mock>;
   let manager: Record<string, jest.Mock>;
@@ -63,12 +61,6 @@ describe('StatisticsService', () => {
     externalEntryRepo = {
       find: jest.fn().mockResolvedValue([]),
     };
-    productRepo = {
-      findOne: jest.fn(),
-    };
-    priceVersionRepo = {
-      find: jest.fn().mockResolvedValue([]),
-    };
     inputDayService = {
       getInputDay: jest.fn(async () => ({
         assignment: null,
@@ -81,7 +73,9 @@ describe('StatisticsService', () => {
     productPricingService = {
       findProductOrFail: jest.fn(),
       ensureBaselineVersion: jest.fn(),
+      findPriceHistoryForProduct: jest.fn().mockResolvedValue([]),
       resolvePriceAt: jest.fn(),
+      resolvePricesAt: jest.fn().mockResolvedValue([]),
       assertPricePayload: jest.fn(),
       createScheduledPriceVersion: jest.fn(),
     };
@@ -96,7 +90,7 @@ describe('StatisticsService', () => {
       getRepository: jest.fn((entity) => {
         if (entity === InventoryPurchaseEvent) return managerPurchaseRepo;
         if (entity === Product) return managerProductRepo;
-        return priceVersionRepo;
+        throw new Error(`Unexpected repository: ${String(entity)}`);
       }),
     };
     dataSource = {
@@ -108,8 +102,6 @@ describe('StatisticsService', () => {
       dataSource as never,
       purchaseEventRepo as never,
       externalEntryRepo as never,
-      productRepo as never,
-      priceVersionRepo as never,
       inputDayService as never,
       productPricingService as never,
     );
@@ -266,7 +258,9 @@ describe('StatisticsService', () => {
         effectiveTo: null,
       },
     ] as ProductPriceVersion[];
-    priceVersionRepo.find.mockResolvedValue(versions);
+    productPricingService.findPriceHistoryForProduct.mockResolvedValue(
+      versions,
+    );
     const result = await service.getProductPriceHistory(
       10,
       '2026-01-01',
@@ -292,7 +286,7 @@ describe('StatisticsService', () => {
       }),
     );
 
-    priceVersionRepo.find.mockResolvedValue([
+    productPricingService.findPriceHistoryForProduct.mockResolvedValue([
       {
         ...versions[0],
         priceUnit: ProductPriceUnit.KG,
@@ -401,6 +395,13 @@ describe('StatisticsService', () => {
         priceUnit: ProductPriceUnit.KG,
         activeVersion: { id: 8 },
       });
+    productPricingService.resolvePricesAt.mockResolvedValue([
+      {
+        price: 6,
+        priceUnit: ProductPriceUnit.KG,
+        activeVersion: { id: 8 },
+      },
+    ]);
     const freeEvent = purchase({
       id: 20,
       productId: 10,
@@ -456,6 +457,11 @@ describe('StatisticsService', () => {
     expect(
       productPricingService.createScheduledPriceVersion,
     ).toHaveBeenCalledTimes(2);
+    expect(productPricingService.resolvePricesAt).toHaveBeenCalledWith(
+      product,
+      [paidEvent.occurredAt],
+      manager,
+    );
     expect(managerProductRepo.save).toHaveBeenCalledWith(product);
   });
 
@@ -490,8 +496,5 @@ describe('StatisticsService', () => {
     expect(
       helpers.parseDateBoundary('2026-01-01', 'UTC', 'date', 'exclusiveEnd'),
     ).toEqual(new Date('2026-01-02T00:00:00.000Z'));
-    expect(() => helpers.validateDateLocal('2026-1-1', 'date')).toThrow(
-      BadRequestException,
-    );
   });
 });

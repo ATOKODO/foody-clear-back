@@ -10,6 +10,7 @@ export interface CycleDurationPresentation {
   durationType: CycleDurationType;
 }
 
+/** Resolves a cycle duration into its canonical number of days. */
 export function resolveCycleDurationDays(
   cycle: Pick<Cycle, 'durationDays' | 'durationCount' | 'durationType'>,
 ): number {
@@ -34,6 +35,7 @@ export function resolveCycleDurationDays(
   }
 }
 
+/** Derives the most concise supported duration unit for a day count. */
 export function deriveCycleDurationPresentation(
   durationDays: number,
 ): CycleDurationPresentation {
@@ -65,6 +67,7 @@ export function deriveCycleDurationPresentation(
   };
 }
 
+/** Normalizes all persisted cycle duration fields from their effective value. */
 export function normalizeCycleDurationFields<
   T extends Pick<Cycle, 'durationDays' | 'durationCount' | 'durationType'>,
 >(cycle: T): T & CycleDurationPresentation {
@@ -75,6 +78,7 @@ export function normalizeCycleDurationFields<
   };
 }
 
+/** Computes the inclusive local end date for a cycle. */
 export function computeCycleEndDateLocal(
   startDateLocal: string,
   durationDays: number,
@@ -87,6 +91,7 @@ export function computeCycleEndDateLocal(
   );
 }
 
+/** Adds a number of calendar days to an ISO local date. */
 export function addDaysToDateLocal(dateLocal: string, days: number): string {
   return (
     DateTime.fromISO(dateLocal).startOf('day').plus({ days }).toISODate() ??

@@ -8,32 +8,40 @@ import {
 } from '../ports/planning-read-model.port';
 
 export class GetInputDayUseCase {
+  /** Creates the query use case with its planning read model. */
   constructor(private readonly readModel: PlanningReadModelPort) {}
 
+  /** Returns the composed planning view for one local date. */
   execute(dateLocal: string, timezone?: string): Promise<unknown> {
     return this.readModel.getInputDay(dateLocal, timezone);
   }
 }
 
 export class GetInputWeekUseCase {
+  /** Creates the query use case with its planning read model. */
   constructor(private readonly readModel: PlanningReadModelPort) {}
 
+  /** Returns the composed planning view for seven days from a local date. */
   execute(startDateLocal: string, timezone?: string): Promise<unknown> {
     return this.readModel.getInputWeek(startDateLocal, timezone);
   }
 }
 
 export class GetInputMonthUseCase {
+  /** Creates the query use case with its planning read model. */
   constructor(private readonly readModel: PlanningReadModelPort) {}
 
+  /** Returns the composed planning view for a local calendar month. */
   execute(dateLocal: string, timezone?: string): Promise<unknown> {
     return this.readModel.getInputMonth(dateLocal, timezone);
   }
 }
 
 export class SetManualTemplateUseCase {
+  /** Creates the command use case with the input-day command port. */
   constructor(private readonly commands: InputDayCommandsPort) {}
 
+  /** Assigns or clears the manual template for one input day. */
   execute(
     dateLocal: string,
     dto: Parameters<InputDayCommandsPort['setTemplate']>[1],
@@ -43,8 +51,10 @@ export class SetManualTemplateUseCase {
 }
 
 export class ConvertTemplateItemUseCase {
+  /** Creates the command use case with the input-day command port. */
   constructor(private readonly commands: InputDayCommandsPort) {}
 
+  /** Converts one planned template item into a persisted input-day item. */
   execute(
     dateLocal: string,
     templateItemId: number,
@@ -55,8 +65,10 @@ export class ConvertTemplateItemUseCase {
 }
 
 export class CreateInputDayItemUseCase {
+  /** Creates the command use case with the input-day command port. */
   constructor(private readonly commands: InputDayCommandsPort) {}
 
+  /** Adds one manually entered item to an input day. */
   execute(
     dateLocal: string,
     dto: Parameters<InputDayCommandsPort['createItem']>[1],
@@ -66,8 +78,10 @@ export class CreateInputDayItemUseCase {
 }
 
 export class CreateInputDayItemsUseCase {
+  /** Creates the command use case with the input-day command port. */
   constructor(private readonly commands: InputDayCommandsPort) {}
 
+  /** Adds a batch of manually entered items to an input day. */
   execute(
     dateLocal: string,
     dto: Parameters<InputDayCommandsPort['createItems']>[1],
@@ -77,8 +91,10 @@ export class CreateInputDayItemsUseCase {
 }
 
 export class UpdateInputDayItemUseCase {
+  /** Creates the command use case with the input-day command port. */
   constructor(private readonly commands: InputDayCommandsPort) {}
 
+  /** Updates one persisted item on an input day. */
   execute(
     dateLocal: string,
     itemId: number,
@@ -89,16 +105,20 @@ export class UpdateInputDayItemUseCase {
 }
 
 export class RemoveInputDayItemUseCase {
+  /** Creates the command use case with the input-day command port. */
   constructor(private readonly commands: InputDayCommandsPort) {}
 
+  /** Removes one persisted item from an input day. */
   execute(dateLocal: string, itemId: number): Promise<void> {
     return this.commands.removeItem(dateLocal, itemId);
   }
 }
 
 export class CreateExternalMealEntryUseCase {
+  /** Creates the command use case with the input-day command port. */
   constructor(private readonly commands: InputDayCommandsPort) {}
 
+  /** Adds one external meal expense and macro entry to an input day. */
   execute(
     dateLocal: string,
     dto: Parameters<InputDayCommandsPort['createExternalEntry']>[1],
@@ -108,8 +128,10 @@ export class CreateExternalMealEntryUseCase {
 }
 
 export class UpdateExternalMealEntryUseCase {
+  /** Creates the command use case with the input-day command port. */
   constructor(private readonly commands: InputDayCommandsPort) {}
 
+  /** Updates one external meal entry on an input day. */
   execute(
     dateLocal: string,
     entryId: number,
@@ -120,8 +142,10 @@ export class UpdateExternalMealEntryUseCase {
 }
 
 export class RemoveExternalMealEntryUseCase {
+  /** Creates the command use case with the input-day command port. */
   constructor(private readonly commands: InputDayCommandsPort) {}
 
+  /** Removes one external meal entry from an input day. */
   execute(dateLocal: string, entryId: number): Promise<void> {
     return this.commands.removeExternalEntry(dateLocal, entryId);
   }

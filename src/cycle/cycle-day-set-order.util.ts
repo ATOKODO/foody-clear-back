@@ -1,66 +1,19 @@
 import { DaySet } from 'src/day-set/entities/day-set.entity';
+import {
+  extractAssignedDaySetIds,
+  normalizeDaySetTimeline,
+} from 'src/shared/kernel/day-set-timeline';
 import { resolveCycleDurationDays } from './cycle-duration.util';
 import { Cycle } from './entities/cycle.entity';
 
-export const CYCLE_DEFAULT_DAY_SET_ID = 0;
+export {
+  CYCLE_DEFAULT_DAY_SET_ID,
+  extractAssignedDaySetIds,
+  hasAssignedDaySetsBeyondDuration,
+  normalizeDaySetTimeline,
+} from 'src/shared/kernel/day-set-timeline';
 
-export function extractAssignedDaySetIds(
-  daySetOrder: number[] | null | undefined,
-): number[] {
-  const assignedIds: number[] = [];
-  const seen = new Set<number>();
-
-  (daySetOrder ?? []).forEach((id) => {
-    if (
-      !Number.isInteger(id) ||
-      id <= CYCLE_DEFAULT_DAY_SET_ID ||
-      seen.has(id)
-    ) {
-      return;
-    }
-
-    seen.add(id);
-    assignedIds.push(id);
-  });
-
-  return assignedIds;
-}
-
-export function hasAssignedDaySetsBeyondDuration(
-  daySetOrder: number[] | null | undefined,
-  durationDays: number,
-): boolean {
-  if (!Array.isArray(daySetOrder) || durationDays < 0) {
-    return false;
-  }
-
-  return daySetOrder
-    .slice(durationDays)
-    .some((id) => Number.isInteger(id) && id > CYCLE_DEFAULT_DAY_SET_ID);
-}
-
-export function normalizeDaySetTimeline(
-  daySetOrder: number[] | null | undefined,
-  durationDays: number,
-): number[] {
-  const normalizedDuration = Math.max(0, Math.trunc(durationDays));
-  const timeline = Array.isArray(daySetOrder)
-    ? daySetOrder
-        .slice(0, normalizedDuration)
-        .map((value) =>
-          Number.isInteger(value) && value > 0
-            ? value
-            : CYCLE_DEFAULT_DAY_SET_ID,
-        )
-    : [];
-
-  while (timeline.length < normalizedDuration) {
-    timeline.push(CYCLE_DEFAULT_DAY_SET_ID);
-  }
-
-  return timeline;
-}
-
+/** Resolves a cycle's persisted or relation-derived day-set timeline. */
 export function resolveCycleDaySetTimeline(
   cycle: Pick<
     Cycle,
@@ -79,6 +32,7 @@ export function resolveCycleDaySetTimeline(
   return normalizeDaySetTimeline(rawTimeline, resolveCycleDurationDays(cycle));
 }
 
+/** Returns assigned day sets in timeline order, excluding unknown identifiers. */
 export function getOrderedCycleDaySets(
   daySets: DaySet[],
   daySetOrder: number[] | null | undefined,

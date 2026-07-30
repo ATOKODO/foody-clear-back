@@ -450,26 +450,11 @@ describe('TemplateService', () => {
     );
   });
 
-  it('covers validation, nutrition conversion, and helper edge cases', async () => {
+  it('covers validation, nutrition totals, and helper edge cases', async () => {
     const helpers = service as any;
     expect(helpers.parseItemType(undefined, 'type')).toBe('product');
     expect(helpers.parseItemType('meal', 'type')).toBe('meal');
     expect(() => helpers.parseItemType('bad', 'type')).toThrow(
-      BadRequestException,
-    );
-    expect(helpers.parseRequiredString('  ok ', 'value')).toBe('ok');
-    expect(() => helpers.parseRequiredString('', 'value')).toThrow(
-      BadRequestException,
-    );
-    expect(() => helpers.parseRequiredString(1, 'value')).toThrow(
-      BadRequestException,
-    );
-    expect(helpers.parsePositiveInt('2', 'id')).toBe(2);
-    expect(() => helpers.parsePositiveInt(0, 'id')).toThrow(
-      BadRequestException,
-    );
-    expect(helpers.parsePositiveNumber('2.5', 'qty')).toBe(2.5);
-    expect(() => helpers.parsePositiveNumber(0, 'qty')).toThrow(
       BadRequestException,
     );
     expect(helpers.parseNullableString(null, 'key')).toBeNull();
@@ -490,12 +475,6 @@ describe('TemplateService', () => {
       BadRequestException,
     );
     expect(
-      helpers.resolveStoredSlotKey({ slot: null, slotKey: ' lunch ' }),
-    ).toBe('lunch');
-    expect(
-      helpers.resolveStoredSlotKey({ slot: null, slotKey: ' ' }),
-    ).toBeNull();
-    expect(
       helpers.resolveTemplateItemDisplayName({
         product: null,
         dish: null,
@@ -503,102 +482,11 @@ describe('TemplateService', () => {
       }),
     ).toBe('Element sans nom');
 
-    const nutritionValues = [
-      {
-        nutritionKey: NutritionKey.PROTEIN,
-        amount: 10,
-        unit: NutritionUnit.G,
-        reference: NutritionReference.PER_100G,
-      },
-      {
-        nutritionKey: NutritionKey.ENERGY_KCAL,
-        amount: 100,
-        unit: NutritionUnit.KCAL,
-        reference: NutritionReference.PER_100G,
-      },
-      {
-        nutritionKey: NutritionKey.ENERGY_KJ,
-        amount: 418.4,
-        unit: NutritionUnit.KJ,
-        reference: NutritionReference.PER_100G,
-      },
-      {
-        nutritionKey: NutritionKey.FAT,
-        amount: 1000,
-        unit: NutritionUnit.MG,
-        reference: NutritionReference.PER_100G,
-      },
-      {
-        nutritionKey: null,
-        amount: 1,
-        unit: NutritionUnit.G,
-        reference: NutritionReference.PER_100G,
-      },
-      {
-        nutritionKey: NutritionKey.SALT,
-        amount: 1,
-        unit: null,
-        reference: NutritionReference.PER_100G,
-      },
-    ];
-    expect(helpers.extractNutritionTotals(nutritionValues)).toEqual(
-      expect.objectContaining({
-        proteins: 10,
-        energyKcal: 100,
-        energyKj: 418.4,
-        lipids: 1,
-      }),
-    );
-    expect(helpers.computeItemNutritionValue(product(), 50)).toEqual(
-      expect.objectContaining({ proteins: 4 }),
-    );
     expect(
       helpers.computeRequirementsNutritionValue(
         new Map([[1, { product: product(), qtyNormalized: 50 }]]),
       ),
     ).toEqual(expect.objectContaining({ proteins: 4 }));
-
-    expect(helpers.aggregateNutrition([], ['proteins'])).toEqual({
-      totals: { proteins: 0 },
-      incompleteNutritionKeys: [],
-    });
-    expect(
-      helpers.aggregateNutrition([
-        { nutritionValue: { proteins: 2 } },
-        { nutritionValue: {} },
-      ]),
-    ).toEqual(
-      expect.objectContaining({
-        totals: { proteins: 'donnee incomplete' },
-        incompleteNutritionKeys: ['proteins'],
-      }),
-    );
-    expect(
-      helpers.computeDeltaToTargets(
-        { proteins: 'donnee incomplete' },
-        { proteins: 10 },
-      ),
-    ).toEqual({ proteins: 'donnee incomplete' });
-    expect(
-      helpers.computeDeltaToTargets({ proteins: 12 }, { proteins: 10 }),
-    ).toEqual({ proteins: 2 });
-    expect(helpers.computeDeltaToTargets({}, null)).toBeNull();
-    expect(helpers.toNutritionResponseKey('CUSTOM_KEY')).toBe('customKey');
-    expect(helpers.toNutritionResponseKey(null)).toBeNull();
-    expect(
-      helpers.sortNutritionResponseKeys(['z', 'proteins', 'energyKcal', 'z']),
-    ).toEqual(['energyKcal', 'proteins', 'z']);
-    expect(helpers.asNullableNutritionTotals({})).toBeNull();
-    expect(helpers.asNullableNutritionTotals({ proteins: 1 })).toEqual({
-      proteins: 1,
-    });
-    expect(
-      helpers.computeScaledAmount(
-        { amount: 10, reference: NutritionReference.PER_100G },
-        2,
-      ),
-    ).toBe(0.2);
-    expect(helpers.getReferenceDivisor(NutritionReference.PER_100ML)).toBe(100);
     await expect(
       helpers.updateProductTemplateItem(
         { qty: 1, qtyUnit: ProductQuantityInputUnit.G, product: null },

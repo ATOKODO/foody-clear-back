@@ -37,7 +37,7 @@ describe('ProductPricingService', () => {
     };
     priceVersionRepo = {
       findOne: jest.fn(),
-      find: jest.fn(),
+      find: jest.fn().mockResolvedValue([]),
       create: jest.fn((value) => value),
       save: jest.fn(async (value) => value),
     };
@@ -67,14 +67,50 @@ describe('ProductPricingService', () => {
         priceUnit: ProductPriceUnit.UNIT,
         activeVersion: null,
       });
+    priceVersionRepo.find.mockResolvedValueOnce([
+      version({ productId: 1, price: 5, priceUnit: ProductPriceUnit.UNIT }),
+      version({
+        id: 11,
+        productId: 2,
+        price: 5,
+        priceUnit: ProductPriceUnit.UNIT,
+      }),
+    ]);
 
     await expect(service.applyCurrentPrice(first)).resolves.toBe(first);
     await expect(
-      service.applyCurrentPriceToMany([first, second]),
+      service.applyCurrentPriceToMany(
+        [first, second],
+        new Date('2026-02-01T00:00:00.000Z'),
+      ),
     ).resolves.toEqual([first, second]);
     expect(first.price).toBe(5);
     expect(first.priceUnit).toBe(ProductPriceUnit.UNIT);
     expect(second.price).toBe(5);
+    expect(priceVersionRepo.find).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates missing baselines in one batch when resolving many products', async () => {
+    const products = [
+      product({ id: 1, price: 2 }),
+      product({ id: 2, price: 3 }),
+    ];
+    priceVersionRepo.find.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    priceVersionRepo.save.mockImplementation(async (values) => values);
+
+    await expect(
+      service.applyCurrentPriceToMany(
+        products,
+        new Date('2026-02-01T00:00:00.000Z'),
+      ),
+    ).resolves.toBe(products);
+
+    expect(priceVersionRepo.find).toHaveBeenCalledTimes(2);
+    expect(priceVersionRepo.save).toHaveBeenCalledTimes(1);
+    expect(priceVersionRepo.save).toHaveBeenCalledWith([
+      expect.objectContaining({ productId: 1, price: 2 }),
+      expect.objectContaining({ productId: 2, price: 3 }),
+    ]);
   });
 
   it('resolves an active version, falls back to a baseline, or to the product fields', async () => {
@@ -151,6 +187,32 @@ describe('ProductPricingService', () => {
     expect(priceVersionRepo.create).toHaveBeenCalledWith(
       expect.objectContaining({ productId: 1, price: 4, effectiveTo: null }),
     );
+  });
+
+  it('resolves multiple instants from one loaded history', async () => {
+    const first = version({
+      id: 1,
+      price: 4,
+      effectiveFrom: new Date('2026-01-01T00:00:00.000Z'),
+      effectiveTo: new Date('2026-02-01T00:00:00.000Z'),
+    });
+    const second = version({
+      id: 2,
+      price: 6,
+      effectiveFrom: new Date('2026-02-01T00:00:00.000Z'),
+    });
+    priceVersionRepo.find.mockResolvedValue([first, second]);
+
+    await expect(
+      service.resolvePricesAt(product(), [
+        new Date('2026-01-15T00:00:00.000Z'),
+        new Date('2026-02-15T00:00:00.000Z'),
+      ]),
+    ).resolves.toEqual([
+      expect.objectContaining({ price: 4, activeVersion: first }),
+      expect.objectContaining({ price: 6, activeVersion: second }),
+    ]);
+    expect(priceVersionRepo.find).toHaveBeenCalledTimes(1);
   });
 
   it('bootstraps baseline versions for products that have no history', async () => {

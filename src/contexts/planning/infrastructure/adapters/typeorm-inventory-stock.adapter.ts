@@ -17,9 +17,14 @@ import {
 import { TransactionContext } from 'src/shared/kernel/unit-of-work';
 import { asTypeOrmEntityManager } from 'src/shared/infrastructure/typeorm/typeorm-transaction-context';
 import { QuantityNormalizer } from '../../domain/services/quantity-normalizer';
+import {
+  clampNormalizedQuantity,
+  hasEnoughNormalizedQuantity,
+} from 'src/shared/kernel/quantity-conversion';
 
 @Injectable()
 export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
+  /** Creates an inventory adapter with inventory and stock-row repositories. */
   constructor(
     @InjectRepository(Inventory)
     private readonly inventoryRepo: Repository<Inventory>,
@@ -28,6 +33,7 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     private readonly inventoryProductRepo: Repository<InventoryProduct>,
   ) {}
 
+  /** Lists inventory identifiers and names in deterministic display order. */
   async listInventories(): Promise<InventoryDescriptor[]> {
     const inventories = await this.inventoryRepo.find({
       order: {
@@ -42,6 +48,7 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     }));
   }
 
+  /** Returns per-inventory and total availability for unique product identifiers. */
   async getAvailability(
     productIds: number[],
   ): Promise<ProductStockAvailability[]> {
@@ -50,15 +57,17 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       return [];
     }
 
-    const inventories = await this.listInventories();
-    const inventoryProducts = await this.inventoryProductRepo.find({
-      where: {
-        productId: In(uniqueProductIds),
-      },
-      relations: {
-        inventory: true,
-      },
-    });
+    const [inventories, inventoryProducts] = await Promise.all([
+      this.listInventories(),
+      this.inventoryProductRepo.find({
+        where: {
+          productId: In(uniqueProductIds),
+        },
+        relations: {
+          inventory: true,
+        },
+      }),
+    ]);
 
     const inventoryProductsByProductId = new Map<number, Map<number, number>>();
     inventoryProducts.forEach((inventoryProduct) => {
@@ -67,7 +76,7 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
         new Map<number, number>();
       byInventory.set(
         inventoryProduct.inventoryId,
-        this.roundNumber(inventoryProduct.qtyOnHandNormalized ?? 0),
+        inventoryProduct.qtyOnHandNormalized ?? 0,
       );
       inventoryProductsByProductId.set(inventoryProduct.productId, byInventory);
     });
@@ -79,24 +88,21 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       const stockByInventory = inventories.map((inventory) => ({
         inventoryId: inventory.inventoryId,
         inventoryName: inventory.inventoryName,
-        qtyAvailableNormalized: this.roundNumber(
-          qtyByInventory.get(inventory.inventoryId) ?? 0,
-        ),
+        qtyAvailableNormalized: qtyByInventory.get(inventory.inventoryId) ?? 0,
       }));
 
       return {
         productId,
-        totalAvailableNormalized: this.roundNumber(
-          stockByInventory.reduce(
-            (sum, entry) => sum + entry.qtyAvailableNormalized,
-            0,
-          ),
+        totalAvailableNormalized: stockByInventory.reduce(
+          (sum, entry) => sum + entry.qtyAvailableNormalized,
+          0,
         ),
         stockByInventory,
       };
     });
   }
 
+  /** Consumes stock from one explicitly selected inventory under a row lock. */
   async consume(
     context: TransactionContext,
     movement: InventoryStockMovement,
@@ -109,6 +115,7 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     await this.consumeLockedInventoryProduct(context, row, movement);
   }
 
+  /** Consumes stock from the preferred or best-stocked eligible inventory. */
   async consumeBest(
     context: TransactionContext,
     movement: BestInventoryStockMovement,
@@ -151,7 +158,7 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       const preferredRow = rowByInventoryId.get(preferredInventoryId) ?? null;
       if (
         preferredRow &&
-        QuantityNormalizer.hasEnoughStock(
+        hasEnoughNormalizedQuantity(
           preferredRow.qtyOnHandNormalized,
           movement.qtyNormalized,
         )
@@ -166,21 +173,27 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       }
     }
 
-    const eligibleRow = rows
-      .filter((row) =>
-        QuantityNormalizer.hasEnoughStock(
+    const eligibleRow = rows.reduce<InventoryProduct | null>((best, row) => {
+      if (
+        !hasEnoughNormalizedQuantity(
           row.qtyOnHandNormalized,
           movement.qtyNormalized,
-        ),
-      )
-      .sort((left, right) => {
-        const byStock = right.qtyOnHandNormalized - left.qtyOnHandNormalized;
-        if (byStock !== 0) {
-          return byStock;
-        }
+        )
+      ) {
+        return best;
+      }
 
-        return left.inventoryId - right.inventoryId;
-      })[0];
+      if (
+        !best ||
+        row.qtyOnHandNormalized > best.qtyOnHandNormalized ||
+        (row.qtyOnHandNormalized === best.qtyOnHandNormalized &&
+          row.inventoryId < best.inventoryId)
+      ) {
+        return row;
+      }
+
+      return best;
+    }, null);
 
     if (!eligibleRow) {
       throw new BadRequestException(
@@ -197,6 +210,7 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     return eligibleRow.inventoryId;
   }
 
+  /** Restores stock to one inventory under a row lock. */
   async restore(
     context: TransactionContext,
     movement: InventoryStockMovement,
@@ -206,10 +220,10 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     }
 
     const row = await this.getLockedInventoryProduct(context, movement);
-    row.qtyOnHandNormalized = QuantityNormalizer.clampNearZero(
+    row.qtyOnHandNormalized = clampNormalizedQuantity(
       row.qtyOnHandNormalized + movement.qtyNormalized,
     );
-    row.qtyOnHandInUnits = QuantityNormalizer.clampNearZero(
+    row.qtyOnHandInUnits = clampNormalizedQuantity(
       row.qtyOnHandInUnits +
         this.toProductUnits(
           {
@@ -224,6 +238,7 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       .save(row);
   }
 
+  /** Loads one inventory-product row with a pessimistic write lock. */
   private async getLockedInventoryProduct(
     context: TransactionContext,
     movement: Pick<InventoryStockMovement, 'inventoryId' | 'productId'>,
@@ -249,13 +264,14 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     return stockRow;
   }
 
+  /** Validates and subtracts a movement from an already locked stock row. */
   private async consumeLockedInventoryProduct(
     context: TransactionContext,
     row: InventoryProduct,
     movement: InventoryStockMovement,
   ): Promise<void> {
     if (
-      !QuantityNormalizer.hasEnoughStock(
+      !hasEnoughNormalizedQuantity(
         row.qtyOnHandNormalized,
         movement.qtyNormalized,
       )
@@ -265,10 +281,10 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       );
     }
 
-    row.qtyOnHandNormalized = QuantityNormalizer.clampNearZero(
+    row.qtyOnHandNormalized = clampNormalizedQuantity(
       row.qtyOnHandNormalized - movement.qtyNormalized,
     );
-    row.qtyOnHandInUnits = QuantityNormalizer.clampNearZero(
+    row.qtyOnHandInUnits = clampNormalizedQuantity(
       row.qtyOnHandInUnits -
         this.toProductUnits(
           {
@@ -283,6 +299,7 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       .save(row);
   }
 
+  /** Converts normalized stock to packages and exposes domain errors as HTTP errors. */
   private toProductUnits(
     product: { id: number; quantityNormalized: number | null },
     qtyNormalized: number,
@@ -296,9 +313,5 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
           : 'Unable to convert stock quantity',
       );
     }
-  }
-
-  private roundNumber(value: number): number {
-    return Math.round(value * 100) / 100;
   }
 }

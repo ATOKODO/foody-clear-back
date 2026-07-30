@@ -16,9 +16,13 @@ import { Product } from 'src/product/entities/product.entity';
 import { ProductPriceVersion } from 'src/product/entities/product-price-version.entity';
 import { ProductPricingService } from 'src/product/product-pricing.service';
 import { ProductPriceUnit } from 'src/product/enums/product-price-unit.enum';
-import { resolveExpenseAmount } from 'src/product/product-price.util';
+import {
+  resolveExpenseAmount,
+  roundCurrency,
+} from 'src/product/product-price.util';
 import { ProductPriceCorrectionDto } from './dto/product-price-correction.dto';
 import { UpdatePurchaseEventExclusionDto } from './dto/update-purchase-event-exclusion.dto';
+import { validateDateLocal } from 'src/shared/validation/request-value.util';
 
 type ProductPricePoint = {
   id: number;
@@ -48,8 +52,18 @@ type InputDaySnapshot = {
   } | null;
 };
 
+type DailyExpenseSummary = {
+  totalAmount: number;
+  purchaseCount: number;
+  incompletePurchaseCount: number;
+  events: Array<Record<string, unknown>>;
+};
+
+const EXTERNAL_MEAL_EVENT_ID_OFFSET = 100_000_000;
+
 @Injectable()
 export class StatisticsService {
+  /** Creates a statistics service with event repositories and domain services. */
   constructor(
     private readonly dataSource: DataSource,
 
@@ -59,24 +73,19 @@ export class StatisticsService {
     @InjectRepository(InputDayExternalEntry)
     private readonly externalEntryRepo: Repository<InputDayExternalEntry>,
 
-    @InjectRepository(Product)
-    private readonly productRepo: Repository<Product>,
-
-    @InjectRepository(ProductPriceVersion)
-    private readonly priceVersionRepo: Repository<ProductPriceVersion>,
-
     private readonly inputDayService: InputDayService,
     private readonly productPricingService: ProductPricingService,
   ) {}
 
+  /** Builds daily expense and nutrition summaries for an inclusive local-date range. */
   async getTimeline(
     fromDateLocal: string,
     toDateLocal: string,
     timezone = 'UTC',
   ) {
     const zone = this.normalizeTimezone(timezone);
-    const normalizedFrom = this.validateDateLocal(fromDateLocal, 'from');
-    const normalizedTo = this.validateDateLocal(toDateLocal, 'to');
+    const normalizedFrom = validateDateLocal(fromDateLocal, 'from');
+    const normalizedTo = validateDateLocal(toDateLocal, 'to');
     if (normalizedTo < normalizedFrom) {
       throw new BadRequestException('to must be greater than or equal to from');
     }
@@ -112,26 +121,13 @@ export class StatisticsService {
       }),
     ]);
 
-    const expenseByDate = new Map<
-      string,
-      {
-        totalAmount: number;
-        purchaseCount: number;
-        incompletePurchaseCount: number;
-        events: Array<Record<string, unknown>>;
-      }
-    >();
+    const expenseByDate = new Map<string, DailyExpenseSummary>();
 
     purchaseEvents.forEach((event) => {
       const dateLocal = DateTime.fromJSDate(event.occurredAt, { zone: 'utc' })
         .setZone(zone)
         .toFormat('yyyy-LL-dd');
-      const current = expenseByDate.get(dateLocal) ?? {
-        totalAmount: 0,
-        purchaseCount: 0,
-        incompletePurchaseCount: 0,
-        events: [],
-      };
+      const current = this.getDailyExpense(expenseByDate, dateLocal);
       current.purchaseCount += 1;
       if (
         event.excludedFromStats ||
@@ -144,8 +140,9 @@ export class StatisticsService {
       ) {
         current.incompletePurchaseCount += 1;
       } else {
-        current.totalAmount =
-          Math.round((current.totalAmount + event.expenseAmount) * 100) / 100;
+        current.totalAmount = roundCurrency(
+          current.totalAmount + event.expenseAmount,
+        );
       }
       current.events.push({
         id: event.id,
@@ -165,29 +162,24 @@ export class StatisticsService {
         exclusionReason: event.exclusionReason,
         occurredAt: event.occurredAt.toISOString(),
       });
-      expenseByDate.set(dateLocal, current);
     });
 
     externalEntries.forEach((entry) => {
       const dateLocal = DateTime.fromJSDate(entry.occurredAt, { zone: 'utc' })
         .setZone(zone)
         .toFormat('yyyy-LL-dd');
-      const current = expenseByDate.get(dateLocal) ?? {
-        totalAmount: 0,
-        purchaseCount: 0,
-        incompletePurchaseCount: 0,
-        events: [],
-      };
+      const current = this.getDailyExpense(expenseByDate, dateLocal);
       const isPaid =
         entry.paymentStatus === ExternalMealEntryPaymentStatus.PAID;
       const expenseAmount = isPaid ? entry.priceAmount : 0;
       current.purchaseCount += 1;
       if (expenseAmount != null && isPaid) {
-        current.totalAmount =
-          Math.round((current.totalAmount + expenseAmount) * 100) / 100;
+        current.totalAmount = roundCurrency(
+          current.totalAmount + expenseAmount,
+        );
       }
       current.events.push({
-        id: 100000000 + entry.id,
+        id: EXTERNAL_MEAL_EVENT_ID_OFFSET + entry.id,
         inventoryId: null,
         inventoryName: null,
         productId: null,
@@ -210,17 +202,9 @@ export class StatisticsService {
             : null,
         occurredAt: entry.occurredAt.toISOString(),
       });
-      expenseByDate.set(dateLocal, current);
     });
 
-    const dateLocals: string[] = [];
-    let cursor = DateTime.fromISO(normalizedFrom);
-    const end = DateTime.fromISO(normalizedTo);
-
-    while (cursor <= end) {
-      dateLocals.push(cursor.toFormat('yyyy-LL-dd'));
-      cursor = cursor.plus({ days: 1 });
-    }
+    const dateLocals = this.buildDateRange(normalizedFrom, normalizedTo);
 
     const inputDays = await Promise.all(
       dateLocals.map(
@@ -238,14 +222,10 @@ export class StatisticsService {
     let incompletePurchaseCount = 0;
 
     dateLocals.forEach((dateLocal, index) => {
-      const expense = expenseByDate.get(dateLocal) ?? {
-        totalAmount: 0,
-        purchaseCount: 0,
-        incompletePurchaseCount: 0,
-        events: [],
-      };
+      const expense =
+        expenseByDate.get(dateLocal) ?? this.createEmptyDailyExpense();
       const inputDay = inputDays[index];
-      totalAmount = Math.round((totalAmount + expense.totalAmount) * 100) / 100;
+      totalAmount = roundCurrency(totalAmount + expense.totalAmount);
       purchaseCount += expense.purchaseCount;
       incompletePurchaseCount += expense.incompletePurchaseCount;
 
@@ -282,6 +262,7 @@ export class StatisticsService {
     };
   }
 
+  /** Builds a product's price changes and aggregate statistics for a date range. */
   async getProductPriceHistory(
     productId: number,
     fromDateLocal: string,
@@ -289,8 +270,8 @@ export class StatisticsService {
     timezone = 'UTC',
   ) {
     const zone = this.normalizeTimezone(timezone);
-    const normalizedFrom = this.validateDateLocal(fromDateLocal, 'from');
-    const normalizedTo = this.validateDateLocal(toDateLocal, 'to');
+    const normalizedFrom = validateDateLocal(fromDateLocal, 'from');
+    const normalizedTo = validateDateLocal(toDateLocal, 'to');
     if (normalizedTo < normalizedFrom) {
       throw new BadRequestException('to must be greater than or equal to from');
     }
@@ -298,10 +279,8 @@ export class StatisticsService {
     const product =
       await this.productPricingService.findProductOrFail(productId);
     await this.productPricingService.ensureBaselineVersion(product);
-    const history = await this.priceVersionRepo.find({
-      where: { productId },
-      order: { effectiveFrom: 'ASC', id: 'ASC' },
-    });
+    const history =
+      await this.productPricingService.findPriceHistoryForProduct(productId);
     const currentPrice = await this.productPricingService.resolvePriceAt(
       product,
       new Date(),
@@ -313,15 +292,16 @@ export class StatisticsService {
     const toDateTime = DateTime.fromISO(normalizedTo, { zone })
       .endOf('day')
       .toUTC();
+    const fromInstant = fromDateTime.toJSDate();
+    const toInstant = toDateTime.toJSDate();
     const baselineBeforeRange =
       [...history]
         .reverse()
-        .find((version) => version.effectiveFrom < fromDateTime.toJSDate()) ??
-      null;
+        .find((version) => version.effectiveFrom < fromInstant) ?? null;
     const changesInRange = history.filter(
       (version) =>
-        version.effectiveFrom >= fromDateTime.toJSDate() &&
-        version.effectiveFrom <= toDateTime.toJSDate(),
+        version.effectiveFrom >= fromInstant &&
+        version.effectiveFrom <= toInstant,
     );
 
     const baselinePoint = baselineBeforeRange
@@ -355,6 +335,7 @@ export class StatisticsService {
     };
   }
 
+  /** Updates one event's exclusion state and returns the refreshed timeline. */
   async updatePurchaseEventExclusion(
     eventId: number,
     dto: UpdatePurchaseEventExclusionDto,
@@ -384,6 +365,7 @@ export class StatisticsService {
     return this.getTimeline(fromDateLocal, toDateLocal, timezone);
   }
 
+  /** Applies a historical price correction and optionally recalculates purchases. */
   async correctProductPrice(dto: ProductPriceCorrectionDto, timezone = 'UTC') {
     const zone = this.normalizeTimezone(timezone);
     const effectiveFrom = this.parseDateBoundary(
@@ -404,6 +386,7 @@ export class StatisticsService {
       throw new BadRequestException('effectiveTo must be after effectiveFrom');
     }
 
+    // Keep price history, current product price, and snapshots in one transaction.
     const result = await this.dataSource.transaction(async (manager) => {
       const product = await this.productPricingService.findProductOrFail(
         dto.productId,
@@ -478,6 +461,7 @@ export class StatisticsService {
     };
   }
 
+  /** Maps an external meal payment state to the shared pricing status model. */
   private resolveExternalMealPricingStatus(
     paymentStatus: ExternalMealEntryPaymentStatus,
   ): InventoryPurchasePricingStatus {
@@ -490,6 +474,7 @@ export class StatisticsService {
     return InventoryPurchasePricingStatus.EXCLUDED;
   }
 
+  /** Derives a purchase-event pricing status from exclusion and amount fields. */
   private resolvePurchaseEventPricingStatus(
     excludedFromStats: boolean,
     expenseAmount: number | null,
@@ -506,6 +491,7 @@ export class StatisticsService {
     return InventoryPurchasePricingStatus.COMPLETE;
   }
 
+  /** Adds absolute and relative deltas to chronological price points. */
   private buildPriceChanges(
     baseline: ProductPricePoint | null,
     changes: ProductPricePoint[],
@@ -540,6 +526,7 @@ export class StatisticsService {
     });
   }
 
+  /** Computes range-level price statistics without mixing incompatible units. */
   private buildPriceStats(
     baseline: ProductPricePoint | null,
     changes: ProductPricePoint[],
@@ -557,6 +544,19 @@ export class StatisticsService {
     const numericValues = isConsistent
       ? points.map((point) => point.price)
       : [];
+    const priceBounds = numericValues.reduce<{
+      min: number;
+      max: number;
+    } | null>(
+      (bounds, value) =>
+        bounds
+          ? {
+              min: Math.min(bounds.min, value),
+              max: Math.max(bounds.max, value),
+            }
+          : { min: value, max: value },
+      null,
+    );
 
     return {
       firstPrice: firstPoint?.price ?? currentPrice ?? null,
@@ -572,17 +572,14 @@ export class StatisticsService {
             ) / 100
           : null,
       changeCount: changes.length,
-      minPrice: numericValues.length
-        ? Math.min(...numericValues)
-        : currentPrice,
-      maxPrice: numericValues.length
-        ? Math.max(...numericValues)
-        : currentPrice,
+      minPrice: priceBounds?.min ?? currentPrice,
+      maxPrice: priceBounds?.max ?? currentPrice,
       priceUnit: unit,
       hasMixedUnits: !isConsistent,
     };
   }
 
+  /** Serializes a stored price version for the statistics response. */
   private toPricePoint(version: ProductPriceVersion): ProductPricePoint {
     return {
       id: version.id,
@@ -595,19 +592,21 @@ export class StatisticsService {
     };
   }
 
+  /** Converts a local date boundary to the corresponding UTC instant. */
   private parseDateBoundary(
     value: string,
     zone: string,
     field: string,
     mode: 'start' | 'exclusiveEnd',
   ): Date {
-    const normalized = this.validateDateLocal(value, field);
+    const normalized = validateDateLocal(value, field);
     const parsed = DateTime.fromISO(normalized, { zone }).startOf('day');
     return (mode === 'exclusiveEnd' ? parsed.plus({ days: 1 }) : parsed)
       .toUTC()
       .toJSDate();
   }
 
+  /** Reprices eligible purchase snapshots from one preloaded product history. */
   private async recalculatePurchaseEventsForProduct(
     manager: import('typeorm').EntityManager,
     product: Product,
@@ -629,6 +628,16 @@ export class StatisticsService {
     }
 
     const events = await query.getMany();
+    const pricedEvents = events.filter(
+      (event) => event.pricingStatus !== InventoryPurchasePricingStatus.FREE,
+    );
+    const resolvedPrices = await this.productPricingService.resolvePricesAt(
+      product,
+      pricedEvents.map((event) => event.occurredAt),
+      manager,
+    );
+    let resolvedPriceIndex = 0;
+
     for (const event of events) {
       if (event.pricingStatus === InventoryPurchasePricingStatus.FREE) {
         event.priceSnapshot = null;
@@ -638,11 +647,8 @@ export class StatisticsService {
         continue;
       }
 
-      const resolvedPrice = await this.productPricingService.resolvePriceAt(
-        product,
-        event.occurredAt,
-        manager,
-      );
+      const resolvedPrice = resolvedPrices[resolvedPriceIndex];
+      resolvedPriceIndex += 1;
       const expenseAmount = resolveExpenseAmount({
         price: resolvedPrice.price,
         priceUnit: resolvedPrice.priceUnit,
@@ -666,18 +672,48 @@ export class StatisticsService {
     return events.length;
   }
 
-  private validateDateLocal(value: string, field: string): string {
-    const parsed = DateTime.fromISO(value);
-    if (!parsed.isValid || value.length !== 10) {
-      throw new BadRequestException(
-        `${field} must be a local date in YYYY-MM-DD format`,
-      );
-    }
-    return parsed.toFormat('yyyy-LL-dd');
-  }
-
+  /** Accepts a valid IANA timezone and otherwise falls back to UTC. */
   private normalizeTimezone(value: string): string {
     const candidate = value.trim() || 'UTC';
     return DateTime.now().setZone(candidate).isValid ? candidate : 'UTC';
+  }
+
+  /** Returns a mutable daily bucket, creating it on first use. */
+  private getDailyExpense(
+    expenseByDate: Map<string, DailyExpenseSummary>,
+    dateLocal: string,
+  ): DailyExpenseSummary {
+    const existing = expenseByDate.get(dateLocal);
+    if (existing) {
+      return existing;
+    }
+
+    const created = this.createEmptyDailyExpense();
+    expenseByDate.set(dateLocal, created);
+    return created;
+  }
+
+  /** Creates an independent empty daily expense summary. */
+  private createEmptyDailyExpense(): DailyExpenseSummary {
+    return {
+      totalAmount: 0,
+      purchaseCount: 0,
+      incompletePurchaseCount: 0,
+      events: [],
+    };
+  }
+
+  /** Enumerates every local date in an inclusive validated range. */
+  private buildDateRange(fromDateLocal: string, toDateLocal: string): string[] {
+    const dateLocals: string[] = [];
+    let cursor = DateTime.fromISO(fromDateLocal);
+    const end = DateTime.fromISO(toDateLocal);
+
+    while (cursor <= end) {
+      dateLocals.push(cursor.toFormat('yyyy-LL-dd'));
+      cursor = cursor.plus({ days: 1 });
+    }
+
+    return dateLocals;
   }
 }

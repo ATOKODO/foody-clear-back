@@ -54,6 +54,7 @@ describe('ProductService', () => {
     productPricingService = {
       applyCurrentPrice: jest.fn(async (product) => product),
       applyCurrentPriceToMany: jest.fn(async (products) => products),
+      resolvePricesForProductsAt: jest.fn(),
       resolvePriceAt: jest.fn(async () => ({
         price: 3.99,
         priceUnit: 'kg',
@@ -100,10 +101,6 @@ describe('ProductService', () => {
     service = new ProductService(
       dataSource as never,
       productRepo as never,
-      categoryRepo as never,
-      tagRepo as never,
-      genericRepo as never,
-      nutritionRepo as never,
       productPricingService as never,
     );
   });
@@ -322,13 +319,19 @@ describe('ProductService', () => {
       expect(() =>
         helpers.resolvePortionDefinition(100, 2, PortionUnit.SLICE, 0),
       ).toThrow(BadRequestException);
-      expect(() =>
-        helpers.assertNutritionUnitMatchesKey(
-          NutritionKey.ENERGY_KCAL,
-          NutritionUnit.G,
-        ),
-      ).toThrow(BadRequestException);
-      helpers.assertNutritionUnitMatchesKey(null, null);
+      productRepo.findOne.mockResolvedValue(existing);
+      await expect(
+        service.update(12, {
+          nutritionValuesUpdated: [
+            {
+              nutritionKey: NutritionKey.ENERGY_KCAL,
+              amount: 1,
+              unit: NutritionUnit.G,
+              reference: NutritionReference.PER_100G,
+            },
+          ],
+        } as any),
+      ).rejects.toThrow(BadRequestException);
 
       await expect(
         service.create({

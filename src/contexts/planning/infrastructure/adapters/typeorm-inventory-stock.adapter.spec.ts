@@ -52,6 +52,40 @@ describe('TypeOrmInventoryStockAdapter', () => {
     ]);
   });
 
+  it('should preserve raw stock precision for downstream availability checks', async () => {
+    const inventoryRepo = {
+      find: jest.fn().mockResolvedValue([{ id: 1, name: 'Main' }]),
+    };
+    const inventoryProductRepo = {
+      find: jest.fn().mockResolvedValue([
+        {
+          productId: 9,
+          inventoryId: 1,
+          qtyOnHandNormalized: 0.004,
+          inventory: { id: 1, name: 'Main' },
+        },
+      ]),
+    };
+    const adapter = new TypeOrmInventoryStockAdapter(
+      inventoryRepo as never,
+      inventoryProductRepo as never,
+    );
+
+    await expect(adapter.getAvailability([9])).resolves.toEqual([
+      {
+        productId: 9,
+        totalAvailableNormalized: 0.004,
+        stockByInventory: [
+          {
+            inventoryId: 1,
+            inventoryName: 'Main',
+            qtyAvailableNormalized: 0.004,
+          },
+        ],
+      },
+    ]);
+  });
+
   it('should decrement stock inside a transaction context', async () => {
     const row = {
       qtyOnHandNormalized: 400,

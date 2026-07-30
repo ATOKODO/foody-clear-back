@@ -13,50 +13,26 @@ import { Tag } from 'src/tag/entities/tag.entity';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { Product } from './entities/product.entity';
 import { QuantityUnit } from './enums/quantity-unit.enum';
-import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
-import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
 import { PortionUnit } from './enums/portion-unit.enum';
 import { ProductPriceVersion } from './entities/product-price-version.entity';
 import {
   ProductPricingService,
   ResolvedProductPrice,
 } from './product-pricing.service';
+import { assertNutritionUnitMatchesKey } from 'src/nutrition-value/nutrition-unit.util';
+import { convertToNormalizedQuantity } from 'src/shared/kernel/quantity-conversion';
 
-const MASS_TO_G_FACTOR: Partial<Record<QuantityUnit, number>> = {
-  [QuantityUnit.MG]: 0.001,
-  [QuantityUnit.G]: 1,
-  [QuantityUnit.KG]: 1000,
-};
-
-const VOLUME_TO_ML_FACTOR: Partial<Record<QuantityUnit, number>> = {
-  [QuantityUnit.ML]: 1,
-  [QuantityUnit.L]: 1000,
-};
-
-const ALLOWED_UNITS_BY_KEY: Record<NutritionKey, NutritionUnit[]> = {
-  [NutritionKey.ENERGY_KCAL]: [NutritionUnit.KCAL],
-  [NutritionKey.ENERGY_KJ]: [NutritionUnit.KJ],
-  [NutritionKey.FAT]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.SATURATED_FAT]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.CARBOHYDRATE]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.SUGARS]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.PROTEIN]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.FIBER]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.SALT]: [NutritionUnit.G, NutritionUnit.MG],
-};
-
+/** Converts a product package quantity to its normalized storage quantity. */
 function normalizeQuantity(
   quantityPerUnit: number,
   quantityUnit: QuantityUnit,
 ): number {
-  const massFactor = MASS_TO_G_FACTOR[quantityUnit];
-  if (massFactor != null) {
-    return quantityPerUnit * massFactor;
-  }
-
-  const volumeFactor = VOLUME_TO_ML_FACTOR[quantityUnit];
-  if (volumeFactor != null) {
-    return quantityPerUnit * volumeFactor;
+  const normalizedQuantity = convertToNormalizedQuantity(
+    quantityPerUnit,
+    quantityUnit,
+  );
+  if (normalizedQuantity != null) {
+    return normalizedQuantity;
   }
 
   if (
@@ -77,28 +53,19 @@ type PortionDefinition = {
 
 @Injectable()
 export class ProductService {
+  /** Creates a product service backed by transactional and read repositories. */
   constructor(
     private readonly dataSource: DataSource,
 
     @InjectRepository(Product)
     private readonly productRepo: Repository<Product>,
 
-    @InjectRepository(Category)
-    private readonly categoryRepo: Repository<Category>,
-
-    @InjectRepository(Tag)
-    private readonly tagRepo: Repository<Tag>,
-
-    @InjectRepository(GenericProduct)
-    private readonly genericProductRepo: Repository<GenericProduct>,
-
-    @InjectRepository(NutritionValue)
-    private readonly nutritionValueRepo: Repository<NutritionValue>,
-
     private readonly productPricingService: ProductPricingService,
   ) {}
 
+  /** Creates a product and its related price and nutrition records atomically. */
   async create(createProductDto: CreateProductDto) {
+    // Keep the product and all dependent rows consistent if any write fails.
     return this.dataSource.transaction(async (manager) => {
       const {
         name,
@@ -136,12 +103,11 @@ export class ProductService {
         portionQuantityNormalized,
       );
 
-      const category = await this.resolveCategory(manager, categoryId);
-      const tags = await this.resolveTags(manager, tagIds);
-      const genericProduct = await this.resolveGenericProduct(
-        manager,
-        genericProductId,
-      );
+      const [category, tags, genericProduct] = await Promise.all([
+        this.resolveCategory(manager, categoryId),
+        this.resolveTags(manager, tagIds),
+        this.resolveGenericProduct(manager, genericProductId),
+      ]);
       const effectivePriceFrom =
         this.productPricingService.parseOptionalDateTime(
           priceEffectiveFrom ?? null,
@@ -154,7 +120,10 @@ export class ProductService {
         priceUnit != null &&
         effectivePriceFrom.getTime() <= now.getTime();
 
-      const product = manager.getRepository(Product).create({
+      const productRepo = manager.getRepository(Product);
+      const priceVersionRepo = manager.getRepository(ProductPriceVersion);
+      const nutritionValueRepo = manager.getRepository(NutritionValue);
+      const product = productRepo.create({
         name,
         barcode,
         tags,
@@ -171,11 +140,11 @@ export class ProductService {
         ...(genericProduct ? { genericProduct } : {}),
       });
 
-      const savedProduct = await manager.getRepository(Product).save(product);
+      const savedProduct = await productRepo.save(product);
 
       if (price != null && priceUnit != null) {
-        await manager.getRepository(ProductPriceVersion).save(
-          manager.getRepository(ProductPriceVersion).create({
+        await priceVersionRepo.save(
+          priceVersionRepo.create({
             productId: savedProduct.id,
             price,
             priceUnit,
@@ -183,26 +152,20 @@ export class ProductService {
             effectiveTo: null,
           }),
         );
-        await this.productPricingService.applyCurrentPrice(
-          savedProduct,
-          now,
-          manager,
-        );
       }
 
       if (nutritionValuesCreated?.length) {
         const values = nutritionValuesCreated.map((nv) => {
-          this.assertNutritionUnitMatchesKey(nv.nutritionKey, nv.unit);
-          return manager.getRepository(NutritionValue).create({
+          assertNutritionUnitMatchesKey(nv.nutritionKey, nv.unit);
+          return nutritionValueRepo.create({
             ...nv,
             product: savedProduct,
           });
         });
-        await manager.getRepository(NutritionValue).save(values);
+        await nutritionValueRepo.save(values);
         savedProduct.nutritionValues = values;
       }
 
-      await manager.getRepository(Product).save(savedProduct);
       return this.productPricingService.applyCurrentPrice(
         savedProduct,
         now,
@@ -211,11 +174,13 @@ export class ProductService {
     });
   }
 
+  /** Returns all products with prices resolved for the current instant. */
   async findAll() {
     const products = await this.productRepo.find();
     return this.productPricingService.applyCurrentPriceToMany(products);
   }
 
+  /** Returns one product with its current price or fails when it does not exist. */
   async findOne(id: number) {
     const product = await this.productRepo.findOne({
       where: { id },
@@ -228,9 +193,12 @@ export class ProductService {
     return this.productPricingService.applyCurrentPrice(product);
   }
 
+  /** Applies a partial product update and related writes in one transaction. */
   async update(id: number, updateProductDto: UpdateProductDto) {
+    // Serialize the related updates as one atomic product change.
     return this.dataSource.transaction(async (manager) => {
-      const product = await manager.getRepository(Product).findOne({
+      const productRepo = manager.getRepository(Product);
+      const product = await productRepo.findOne({
         where: { id },
         relations: ['tags', 'category', 'nutritionValues'],
       });
@@ -263,15 +231,12 @@ export class ProductService {
       );
 
       await this.productPricingService.applyCurrentPrice(product, now, manager);
-      await manager.getRepository(Product).save(product);
-      return this.productPricingService.applyCurrentPrice(
-        product,
-        now,
-        manager,
-      );
+      await productRepo.save(product);
+      return product;
     });
   }
 
+  /** Copies scalar DTO fields while excluding relation and price commands. */
   private applySimpleProductUpdates(
     product: Product,
     updateProductDto: UpdateProductDto,
@@ -291,6 +256,7 @@ export class ProductService {
     Object.assign(product, simpleUpdates);
   }
 
+  /** Recomputes normalized package and portion quantities when inputs change. */
   private updateProductQuantityAndPortion(
     product: Product,
     updateProductDto: UpdateProductDto,
@@ -328,6 +294,7 @@ export class ProductService {
     Object.assign(product, resolvedPortion);
   }
 
+  /** Clears or resolves the category requested by an update. */
   private async updateProductCategory(
     manager: EntityManager,
     product: Product,
@@ -346,6 +313,7 @@ export class ProductService {
     }
   }
 
+  /** Merges tag additions and removals without creating duplicate relations. */
   private async updateProductTags(
     manager: EntityManager,
     product: Product,
@@ -362,12 +330,12 @@ export class ProductService {
     }
 
     if (updateProductDto.tagIdsToRemove?.length) {
-      product.tags = product.tags.filter(
-        (tag) => !updateProductDto.tagIdsToRemove?.includes(tag.id),
-      );
+      const tagIdsToRemove = new Set(updateProductDto.tagIdsToRemove);
+      product.tags = product.tags.filter((tag) => !tagIdsToRemove.has(tag.id));
     }
   }
 
+  /** Validates and persists new or changed nutrition values in one batch. */
   private async updateProductNutritionValues(
     manager: EntityManager,
     product: Product,
@@ -385,7 +353,7 @@ export class ProductService {
       const { id: nutritionValueId, ...rest } = incoming;
 
       if (nutritionValueId == null) {
-        this.assertNutritionUnitMatchesKey(rest.nutritionKey, rest.unit);
+        assertNutritionUnitMatchesKey(rest.nutritionKey, rest.unit);
         const created = manager
           .getRepository(NutritionValue)
           .create({ ...rest, product });
@@ -400,7 +368,7 @@ export class ProductService {
           `NutritionValue #${nutritionValueId} n'appartient pas au produit`,
         );
       }
-      this.assertNutritionUnitMatchesKey(
+      assertNutritionUnitMatchesKey(
         rest.nutritionKey ?? current.nutritionKey,
         rest.unit ?? current.unit,
       );
@@ -415,6 +383,7 @@ export class ProductService {
     product.nutritionValues = existing;
   }
 
+  /** Schedules a price version only when the effective product price changes. */
   private async updateProductPrice(
     manager: EntityManager,
     product: Product,
@@ -463,6 +432,7 @@ export class ProductService {
     );
   }
 
+  /** Removes an existing product and returns the removed entity. */
   async remove(id: number) {
     const product = await this.productRepo.findOne({ where: { id } });
     if (!product) {
@@ -472,6 +442,7 @@ export class ProductService {
     return this.productRepo.remove(product);
   }
 
+  /** Resolves an optional category identifier within the active transaction. */
   private async resolveCategory(
     manager: EntityManager,
     categoryId: number | null | undefined,
@@ -489,6 +460,7 @@ export class ProductService {
     return category;
   }
 
+  /** Resolves all requested tag identifiers within the active transaction. */
   private async resolveTags(
     manager: EntityManager,
     tagIds?: number[],
@@ -498,6 +470,7 @@ export class ProductService {
       : [];
   }
 
+  /** Resolves an optional generic product within the active transaction. */
   private async resolveGenericProduct(
     manager: EntityManager,
     genericProductId?: number,
@@ -515,6 +488,7 @@ export class ProductService {
     return genericProduct;
   }
 
+  /** Validates and normalizes a product's optional portion definition. */
   private resolvePortionDefinition(
     quantityNormalized: number,
     portionCount: number | null | undefined,
@@ -583,22 +557,7 @@ export class ProductService {
     };
   }
 
-  private assertNutritionUnitMatchesKey(
-    key: NutritionKey | null | undefined,
-    unit: NutritionUnit | null | undefined,
-  ): void {
-    if (key == null || unit == null) {
-      return;
-    }
-
-    const allowedUnits = ALLOWED_UNITS_BY_KEY[key] ?? [];
-    if (!allowedUnits.includes(unit)) {
-      throw new BadRequestException(
-        `Invalid unit ${unit} for nutrition key ${key}. Allowed units: ${allowedUnits.join(', ')}`,
-      );
-    }
-  }
-
+  /** Checks whether a DTO explicitly contains a field, including null values. */
   private hasOwn(value: object, field: string): boolean {
     return Object.hasOwn(value, field);
   }

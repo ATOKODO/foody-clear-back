@@ -97,7 +97,6 @@ describe('TypeOrmPlanningReadModel', () => {
     mealPrepService = {
       resolveTemplateItemRequirements: jest.fn(),
       buildResolvedProductPayload: jest.fn(),
-      buildAggregateAvailability: jest.fn(),
     };
     model = new TypeOrmPlanningReadModel(
       inputDayRepo as never,
@@ -138,6 +137,10 @@ describe('TypeOrmPlanningReadModel', () => {
         days: expect.any(Array),
       }),
     );
+    expect(inputDayRepo.find).toHaveBeenCalledTimes(2);
+    expect(inputDayItemRepo.createQueryBuilder).toHaveBeenCalledTimes(2);
+    expect(externalEntryRepo.createQueryBuilder).toHaveBeenCalledTimes(2);
+    expect(assignmentRepo.createQueryBuilder).toHaveBeenCalledTimes(2);
     await expect(model.getInputDay('invalid')).rejects.toThrow(
       BadRequestException,
     );
@@ -324,7 +327,7 @@ describe('TypeOrmPlanningReadModel', () => {
     ).toBeNull();
   });
 
-  it('builds template summaries, stock summaries, and helper values', async () => {
+  it('builds template summaries from one batched stock snapshot', async () => {
     const templateItem = {
       id: 8,
       itemType: 'product',
@@ -336,9 +339,26 @@ describe('TypeOrmPlanningReadModel', () => {
       slotKey: 'breakfast',
       preferredTime: '07:30:00',
     };
-    const template = { id: 7, title: 'Template', items: [templateItem] };
-    mealPrepService.resolveTemplateItemRequirements.mockResolvedValue(
-      new Map([[1, { product, qtyNormalized: 2 }]]),
+    const secondTemplateItem = {
+      ...templateItem,
+      id: 9,
+      qty: 1,
+      qtyNormalized: 1,
+    };
+    const template = {
+      id: 7,
+      title: 'Template',
+      items: [templateItem, secondTemplateItem],
+    };
+    const secondProduct = { ...product, id: 2, name: 'Beans' };
+    mealPrepService.resolveTemplateItemRequirements.mockImplementation(
+      async (item: { id: number }) =>
+        item.id === templateItem.id
+          ? new Map([
+              [1, { product, qtyNormalized: 2 }],
+              [2, { product: secondProduct, qtyNormalized: 1 }],
+            ])
+          : new Map([[1, { product, qtyNormalized: 2 }]]),
     );
     mealPrepService.buildResolvedProductPayload.mockReturnValue([
       {
@@ -350,21 +370,30 @@ describe('TypeOrmPlanningReadModel', () => {
         product,
       },
     ]);
-    mealPrepService.buildAggregateAvailability.mockResolvedValue({
-      stockAvailability: {
-        enoughStock: true,
+    inventoryStockPort.getAvailability.mockResolvedValue([
+      {
+        productId: 1,
         totalAvailableNormalized: 5,
-        requestedQtyNormalized: 2,
+        stockByInventory: [
+          {
+            inventoryId: 1,
+            inventoryName: 'Home',
+            qtyAvailableNormalized: 5,
+          },
+        ],
       },
-      stockByInventory: [
-        {
-          inventoryId: 1,
-          inventoryName: 'Home',
-          qtyAvailableNormalized: 5,
-          enoughStock: true,
-        },
-      ],
-    });
+      {
+        productId: 2,
+        totalAvailableNormalized: 3,
+        stockByInventory: [
+          {
+            inventoryId: 1,
+            inventoryName: 'Home',
+            qtyAvailableNormalized: 3,
+          },
+        ],
+      },
+    ]);
     await expect(
       (model as any).buildInputDayTemplateItems(template, [
         { id: 90, templateItemId: 8 },
@@ -375,9 +404,18 @@ describe('TypeOrmPlanningReadModel', () => {
         status: 'converted',
         convertedItemId: 90,
         productName: 'Rice',
+        stockAvailability: {
+          enoughStock: true,
+          totalAvailableNormalized: 8,
+          requestedQtyNormalized: 3,
+        },
       }),
+      expect.objectContaining({ id: 9, status: 'pending' }),
     ]);
-    mealPrepService.buildAggregateAvailability.mockClear();
+    expect(inventoryStockPort.getAvailability).toHaveBeenCalledTimes(1);
+    expect(inventoryStockPort.getAvailability).toHaveBeenCalledWith([1, 2]);
+    expect(inventoryStockPort.listInventories).not.toHaveBeenCalled();
+    inventoryStockPort.getAvailability.mockClear();
     await expect(
       (model as any).buildInputDayTemplateItems(template, [], {
         includeStock: false,
@@ -387,12 +425,13 @@ describe('TypeOrmPlanningReadModel', () => {
         stockAvailability: {
           enoughStock: false,
           totalAvailableNormalized: 0,
-          requestedQtyNormalized: 2,
+          requestedQtyNormalized: 3,
         },
         stockByInventory: [],
       }),
+      expect.objectContaining({ stockByInventory: [] }),
     ]);
-    expect(mealPrepService.buildAggregateAvailability).not.toHaveBeenCalled();
+    expect(inventoryStockPort.getAvailability).not.toHaveBeenCalled();
     await expect(
       (model as any).buildInputDayTemplateItems(null, []),
     ).resolves.toEqual([]);
@@ -406,42 +445,11 @@ describe('TypeOrmPlanningReadModel', () => {
     await expect((model as any).loadTemplateItems(template)).resolves.toBe(
       template,
     );
-
-    expect(
-      (model as any).buildEmptyAvailability(1, [
-        { inventoryId: 2, inventoryName: 'Office' },
-      ]),
-    ).toEqual({
-      productId: 1,
-      totalAvailableNormalized: 0,
-      stockByInventory: [
-        { inventoryId: 2, inventoryName: 'Office', qtyAvailableNormalized: 0 },
-      ],
-    });
-    expect(
-      (model as any).buildTemplateStockSummary(2, {
-        productId: 1,
-        totalAvailableNormalized: 3.456,
-        stockByInventory: [
-          { inventoryId: 1, inventoryName: 'Home', qtyAvailableNormalized: 3 },
-        ],
-      }),
-    ).toEqual(
-      expect.objectContaining({
-        stockAvailability: expect.objectContaining({
-          enoughStock: true,
-          totalAvailableNormalized: 3.46,
-        }),
-      }),
-    );
     expect(
       (model as any).computeResolvedRequirementsNutritionValue(
         new Map([[1, { product, qtyNormalized: 2 }]]),
       ).proteins,
     ).toBe(0.16);
-    expect((model as any).buildSlotDescriptor(slot)).toEqual(
-      expect.objectContaining({ slotKey: 'breakfast', nutritionValue: null }),
-    );
     expect((model as any).resolveCycleTargets(null)).toBeNull();
     expect(
       (model as any).resolveDayTargets(
@@ -467,27 +475,6 @@ describe('TypeOrmPlanningReadModel', () => {
         qtyNormalized: null,
       }),
     ).toBe(2);
-    expect(
-      (model as any).resolveOccurredAt({
-        occurredAt: null,
-        insertedAt: new Date('2026-01-01'),
-      }),
-    ).toEqual(new Date('2026-01-01'));
-    expect(
-      (model as any).resolveStoredSlotKey({
-        slot: null,
-        slotKey: ' breakfast ',
-      }),
-    ).toBe('breakfast');
-    expect(
-      (model as any).resolveStoredTemplateSlotKey({ slot: null, slotKey: ' ' }),
-    ).toBeNull();
-    expect(
-      (model as any).resolveStoredExternalSlotKey({
-        slot: { key: 'lunch' },
-        slotKey: 'old',
-      }),
-    ).toBe('lunch');
     expect((model as any).resolveDateToIsoString('2026-01-01' as any)).toBe(
       '2026-01-01',
     );

@@ -5,6 +5,7 @@ import { NutritionKey } from './enums/nutrition-key.enum';
 import { NutritionUnit } from './enums/nutrition-unit.enum';
 import { NutritionValue } from './entities/nutrition-value.entity';
 import { NutritionValueService } from './nutrition-value.service';
+import { assertNutritionUnitMatchesKey } from './nutrition-unit.util';
 
 describe('NutritionValueService', () => {
   let service: NutritionValueService;
@@ -96,11 +97,8 @@ describe('NutritionValueService', () => {
     nutritionRepo.delete.mockResolvedValue({ affected: 0 });
     await expect(service.remove(99)).rejects.toThrow();
     expect(() =>
-      (service as any).assertUnitMatchesKey(
-        NutritionKey.PROTEIN,
-        NutritionUnit.KCAL,
-      ),
+      assertNutritionUnitMatchesKey(NutritionKey.PROTEIN, NutritionUnit.KCAL),
     ).toThrow();
-    (service as any).assertUnitMatchesKey(null, null);
+    expect(() => assertNutritionUnitMatchesKey(null, null)).not.toThrow();
   });
 });

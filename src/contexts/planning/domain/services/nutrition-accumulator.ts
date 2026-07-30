@@ -37,6 +37,9 @@ const NUTRITION_RESPONSE_KEY_ORDER = [
   'fiber',
   'salt',
 ];
+const NUTRITION_RESPONSE_KEY_INDEX = new Map(
+  NUTRITION_RESPONSE_KEY_ORDER.map((key, index) => [key, index]),
+);
 
 const MASS_NUTRITION_FACTORS: Partial<Record<NutritionUnit, number>> = {
   [NutritionUnit.G]: 1,
@@ -69,60 +72,24 @@ const NUTRITION_REFERENCE_DIVISORS: Record<NutritionReference, number> = {
 };
 
 export class NutritionAccumulator {
+  /** Computes normalized nutrition totals for one consumed product quantity. */
   computeItemNutritionValue(
     values: NutritionValueLike[] | null | undefined,
     qty: number,
   ): NutritionTotals {
-    const totals: NutritionTotals = {};
-
-    (values ?? []).forEach((value) => {
-      const key = this.toNutritionResponseKey(value.nutritionKey);
-      if (!key) {
-        return;
-      }
-
-      const amount = this.computeScaledAmount(value, qty);
-      const normalized = this.normalizeNutritionAmount(
-        amount,
-        value.unit,
-        value.nutritionKey,
-      );
-      if (normalized === null) {
-        return;
-      }
-
-      totals[key] = (totals[key] ?? 0) + normalized;
-    });
-
-    return this.roundNutritionTotals(totals);
+    return this.accumulateNutritionValues(values, (value) =>
+      this.computeScaledAmount(value, qty),
+    );
   }
 
+  /** Extracts normalized totals from nutrition values that are already scaled. */
   extractNutritionTotals(
     values: NutritionValueLike[] | null | undefined,
   ): NutritionTotals {
-    const totals: NutritionTotals = {};
-
-    (values ?? []).forEach((value) => {
-      const key = this.toNutritionResponseKey(value.nutritionKey);
-      if (!key) {
-        return;
-      }
-
-      const normalized = this.normalizeNutritionAmount(
-        value.amount,
-        value.unit,
-        value.nutritionKey,
-      );
-      if (normalized === null) {
-        return;
-      }
-
-      totals[key] = (totals[key] ?? 0) + normalized;
-    });
-
-    return this.roundNutritionTotals(totals);
+    return this.accumulateNutritionValues(values, (value) => value.amount);
   }
 
+  /** Aggregates item totals and marks keys missing from any input as incomplete. */
   aggregateNutrition(
     items: Array<{ nutritionValue: NutritionTotals }>,
     seedKeys: string[] = [],
@@ -170,6 +137,7 @@ export class NutritionAccumulator {
     };
   }
 
+  /** Computes actual-minus-target deltas while preserving incomplete markers. */
   computeDeltaToTargets(
     totals: NutritionTotalsOrStatus,
     targets: NutritionTotals | null,
@@ -196,10 +164,12 @@ export class NutritionAccumulator {
     return deltas;
   }
 
+  /** Converts an empty totals object to the nullable response representation. */
   asNullableNutritionTotals(totals: NutritionTotals): NutritionTotals | null {
     return Object.keys(totals).length === 0 ? null : totals;
   }
 
+  /** Maps a stored nutrition key to its stable API response key. */
   private toNutritionResponseKey(
     nutritionKey: NutritionKey | null | undefined,
   ): string | null {
@@ -217,6 +187,7 @@ export class NutritionAccumulator {
     );
   }
 
+  /** Converts a nutrition amount to the canonical unit for its nutrition key. */
   private normalizeNutritionAmount(
     amount: number,
     unit: NutritionUnit | null | undefined,
@@ -230,22 +201,23 @@ export class NutritionAccumulator {
     return factor == null ? null : amount * factor;
   }
 
+  /** Scales a reference amount by the consumed normalized quantity. */
   private computeScaledAmount(value: NutritionValueLike, qty: number): number {
     return (value.amount * qty) / this.getReferenceDivisor(value.reference);
   }
 
+  /** Returns the normalized-quantity divisor for a nutrition reference. */
   private getReferenceDivisor(reference: NutritionReference): number {
     return NUTRITION_REFERENCE_DIVISORS[reference];
   }
 
+  /** Sorts response keys by the stable API order and then alphabetically. */
   private sortNutritionResponseKeys(keys: Iterable<string>): string[] {
     return Array.from(new Set(keys)).sort((left, right) => {
-      const leftIndex = NUTRITION_RESPONSE_KEY_ORDER.indexOf(left);
-      const rightIndex = NUTRITION_RESPONSE_KEY_ORDER.indexOf(right);
       const normalizedLeftIndex =
-        leftIndex === -1 ? Number.MAX_SAFE_INTEGER : leftIndex;
+        NUTRITION_RESPONSE_KEY_INDEX.get(left) ?? Number.MAX_SAFE_INTEGER;
       const normalizedRightIndex =
-        rightIndex === -1 ? Number.MAX_SAFE_INTEGER : rightIndex;
+        NUTRITION_RESPONSE_KEY_INDEX.get(right) ?? Number.MAX_SAFE_INTEGER;
 
       if (normalizedLeftIndex !== normalizedRightIndex) {
         return normalizedLeftIndex - normalizedRightIndex;
@@ -255,6 +227,7 @@ export class NutritionAccumulator {
     });
   }
 
+  /** Rounds every nutrition total to the API's two-decimal precision. */
   private roundNutritionTotals(totals: NutritionTotals): NutritionTotals {
     return Object.entries(totals).reduce<NutritionTotals>(
       (acc, [key, value]) => {
@@ -265,7 +238,34 @@ export class NutritionAccumulator {
     );
   }
 
+  /** Rounds one numeric nutrition value to two decimal places. */
   private roundNumber(value: number): number {
     return Math.round(value * 100) / 100;
+  }
+
+  /** Normalizes and accumulates nutrition values using the supplied amount resolver. */
+  private accumulateNutritionValues(
+    values: NutritionValueLike[] | null | undefined,
+    resolveAmount: (value: NutritionValueLike) => number,
+  ): NutritionTotals {
+    const totals: NutritionTotals = {};
+
+    (values ?? []).forEach((value) => {
+      const key = this.toNutritionResponseKey(value.nutritionKey);
+      if (!key) {
+        return;
+      }
+
+      const normalized = this.normalizeNutritionAmount(
+        resolveAmount(value),
+        value.unit,
+        value.nutritionKey,
+      );
+      if (normalized !== null) {
+        totals[key] = (totals[key] ?? 0) + normalized;
+      }
+    });
+
+    return this.roundNutritionTotals(totals);
   }
 }

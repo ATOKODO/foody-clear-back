@@ -33,11 +33,19 @@ describe('InventoryService', () => {
     save: jest.fn(),
   };
   const productPricingService = {
-    resolvePriceAt: jest.fn(async () => ({
-      price: 4,
-      priceUnit: 'kg',
-      activeVersion: { id: 5 },
-    })),
+    resolvePricesForProductsAt: jest.fn(
+      async (products: Product[]) =>
+        new Map(
+          products.map((product) => [
+            product.id,
+            {
+              price: 4,
+              priceUnit: 'kg',
+              activeVersion: { id: 5 },
+            },
+          ]),
+        ),
+    ),
   };
 
   const buildInventory = (): Inventory => ({
@@ -105,7 +113,6 @@ describe('InventoryService', () => {
     service = new InventoryService(
       dataSource as never,
       inventoryRepo as never,
-      productRepo as never,
       inventoryProductRepo as never,
       productPricingService as never,
     );

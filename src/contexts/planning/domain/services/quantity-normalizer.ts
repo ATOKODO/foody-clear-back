@@ -1,13 +1,4 @@
-const MASS_TO_G_FACTOR: Partial<Record<string, number>> = {
-  mg: 0.001,
-  g: 1,
-  kg: 1000,
-};
-
-const VOLUME_TO_ML_FACTOR: Partial<Record<string, number>> = {
-  ml: 1,
-  l: 1000,
-};
+import { convertToNormalizedQuantity } from 'src/shared/kernel/quantity-conversion';
 
 const PORTION_UNITS = new Set([
   'tranche',
@@ -26,6 +17,7 @@ export type QuantityNormalizable = {
 };
 
 export class QuantityNormalizer {
+  /** Converts an entered quantity to the product's normalized stock unit. */
   static computeQtyNormalized(
     product: QuantityNormalizable,
     qty: number,
@@ -35,14 +27,9 @@ export class QuantityNormalizer {
       throw new Error('qty must be greater than 0');
     }
 
-    const massFactor = MASS_TO_G_FACTOR[qtyUnit];
-    if (massFactor != null) {
-      return qty * massFactor;
-    }
-
-    const volumeFactor = VOLUME_TO_ML_FACTOR[qtyUnit];
-    if (volumeFactor != null) {
-      return qty * volumeFactor;
+    const normalizedQuantity = convertToNormalizedQuantity(qty, qtyUnit);
+    if (normalizedQuantity != null) {
+      return normalizedQuantity;
     }
 
     if (qtyUnit === 'unit' || qtyUnit === 'pack') {
@@ -83,6 +70,7 @@ export class QuantityNormalizer {
     throw new Error(`Unsupported qtyUnit: ${qtyUnit}`);
   }
 
+  /** Converts a normalized quantity to a product package count. */
   static toProductUnits(
     product: Pick<QuantityNormalizable, 'id' | 'quantityNormalized'>,
     qtyNormalized: number,
@@ -100,6 +88,7 @@ export class QuantityNormalizer {
     return qtyNormalized / product.quantityNormalized;
   }
 
+  /** Selects the default input unit for a product's stored quantity unit. */
   static defaultInputUnit(quantityUnit: string | null): string {
     if (
       quantityUnit === 'mg' ||
@@ -114,26 +103,5 @@ export class QuantityNormalizer {
     }
 
     return 'unit';
-  }
-
-  static clampNearZero(value: number, epsilon = 1e-6): number {
-    return Math.abs(value) <= epsilon ? 0 : value;
-  }
-
-  static hasEnoughStock(
-    availableQtyNormalized: number,
-    requestedQtyNormalized: number,
-    epsilon = 1e-6,
-  ): boolean {
-    return (
-      QuantityNormalizer.clampNearZero(
-        availableQtyNormalized - requestedQtyNormalized,
-        epsilon,
-      ) >= 0
-    );
-  }
-
-  static isNearZero(value: number, epsilon = 1e-6): boolean {
-    return Math.abs(value) <= epsilon;
   }
 }

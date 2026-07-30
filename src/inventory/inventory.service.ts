@@ -23,7 +23,10 @@ import { ReconcileInventoryProductsDto } from './dto/reconcile-inventory-product
 import { InventoryPurchaseEvent } from './entities/inventory-purchase-event.entity';
 import { InventoryPurchasePricingStatus } from './enums/inventory-purchase-pricing-status.enum';
 import { PurchaseAccountingMode } from './enums/purchase-accounting-mode.enum';
-import { ProductPricingService } from 'src/product/product-pricing.service';
+import {
+  ProductPricingService,
+  ResolvedProductPrice,
+} from 'src/product/product-pricing.service';
 import { resolveExpenseAmount } from 'src/product/product-price.util';
 
 type RequestedStockItem = {
@@ -53,6 +56,7 @@ type ReconcileProductContext = {
   toSave: InventoryProduct[];
   toDeleteIds: number[];
   occurredAt: Date;
+  pricesByProductId: Map<number, ResolvedProductPrice>;
 };
 
 type ReconciledRowContext = {
@@ -69,14 +73,14 @@ type ReconciledRowContext = {
 
 @Injectable()
 export class InventoryService {
+  /**
+   * Creates the service with its repositories, transaction boundary, and pricing dependency.
+   */
   constructor(
     private readonly dataSource: DataSource,
 
     @InjectRepository(Inventory)
     private readonly inventoryRepo: Repository<Inventory>,
-
-    @InjectRepository(Product)
-    private readonly productRepo: Repository<Product>,
 
     @InjectRepository(InventoryProduct)
     private readonly inventoryProductRepo: Repository<InventoryProduct>,
@@ -84,24 +88,32 @@ export class InventoryService {
     private readonly productPricingService: ProductPricingService,
   ) {}
 
+  /**
+   * Creates an inventory, applies optional opening stock, and returns the hydrated result.
+   */
   async create(createInventoryDto: CreateInventoryDto): Promise<Inventory> {
-    return this.dataSource.transaction(async (manager) => {
-      const inventory = manager.getRepository(Inventory).create({
-        name: createInventoryDto.name,
-      });
-      const savedInventory = await manager
-        .getRepository(Inventory)
-        .save(inventory);
+    return this.dataSource.transaction(
+      /** Persists the inventory and opening stock as one atomic operation. */
+      async (manager) => {
+        const inventoryRepo = manager.getRepository(Inventory);
+        const inventory = inventoryRepo.create({
+          name: createInventoryDto.name,
+        });
+        const savedInventory = await inventoryRepo.save(inventory);
 
-      const requested = this.buildRequestedStock(createInventoryDto);
-      if (requested.length) {
-        await this.addStock(manager, savedInventory, requested, new Date());
-      }
+        const requested = this.buildRequestedStock(createInventoryDto);
+        if (requested.length) {
+          await this.addStock(manager, savedInventory, requested, new Date());
+        }
 
-      return this.findOneInternal(savedInventory.id, manager);
-    });
+        return this.findOneInternal(savedInventory.id, manager);
+      },
+    );
   }
 
+  /**
+   * Lists inventories with product counts without hydrating every stock row.
+   */
   async findAll(): Promise<Inventory[]> {
     return this.inventoryRepo
       .createQueryBuilder('inventory')
@@ -113,156 +125,230 @@ export class InventoryService {
       .getMany();
   }
 
+  /**
+   * Returns one inventory with its product rows or fails when it is missing.
+   */
   async findOne(id: number): Promise<Inventory> {
     return this.findOneInternal(id);
   }
 
+  /**
+   * Returns the ordered product stock for an existing inventory.
+   */
   async findProducts(id: number): Promise<InventoryProduct[]> {
-    await this.findOneOrFail(id);
-    return this.inventoryProductRepo.find({
-      where: { inventoryId: id },
-      relations: ['product'],
-      order: {
-        id: 'ASC',
-      },
-    });
+    const [, products] = await Promise.all([
+      this.findOneOrFail(id),
+      this.inventoryProductRepo.find({
+        where: { inventoryId: id },
+        relations: ['product'],
+        order: {
+          id: 'ASC',
+        },
+      }),
+    ]);
+    return products;
   }
 
+  /**
+   * Updates inventory metadata atomically and returns the refreshed entity.
+   */
   async update(
     id: number,
     updateInventoryDto: UpdateInventoryDto,
   ): Promise<Inventory> {
-    return this.dataSource.transaction(async (manager) => {
-      const inventory = await this.findOneOrFail(id, manager);
-      Object.assign(inventory, updateInventoryDto);
-      await manager.getRepository(Inventory).save(inventory);
-      return this.findOneInternal(id, manager);
-    });
+    return this.dataSource.transaction(
+      /** Applies the metadata patch and reloads it inside the same transaction. */
+      async (manager) => {
+        const inventory = await this.findOneOrFail(id, manager);
+        Object.assign(inventory, updateInventoryDto);
+        await manager.getRepository(Inventory).save(inventory);
+        return this.findOneInternal(id, manager);
+      },
+    );
   }
 
+  /**
+   * Adds one or more product quantities and records their purchase accounting.
+   */
   async addProducts(
     id: number,
     updateInventoryProductsDto: UpdateInventoryProductsDto,
   ): Promise<Inventory> {
-    return this.dataSource.transaction(async (manager) => {
-      const inventory = await this.findOneOrFail(id, manager);
-      const requested = this.buildRequestedStock(
-        updateInventoryProductsDto,
-        true,
-      );
-      await this.addStock(manager, inventory, requested, new Date());
-      return this.findOneInternal(id, manager);
-    });
+    return this.dataSource.transaction(
+      /** Applies stock and purchase-event changes atomically. */
+      async (manager) => {
+        const inventory = await this.findOneOrFail(id, manager);
+        const requested = this.buildRequestedStock(
+          updateInventoryProductsDto,
+          true,
+        );
+        await this.addStock(manager, inventory, requested, new Date());
+        return this.findOneInternal(id, manager);
+      },
+    );
   }
 
+  /**
+   * Removes whole product rows or requested quantities from an inventory.
+   */
   async removeProducts(
     id: number,
     updateInventoryProductsDto: UpdateInventoryProductsDto,
   ): Promise<Inventory> {
-    return this.dataSource.transaction(async (manager) => {
-      await this.findOneOrFail(id, manager);
-      this.assertNoConflictingRemovalPayload(updateInventoryProductsDto);
+    return this.dataSource.transaction(
+      /** Validates and applies every requested removal atomically. */
+      async (manager) => {
+        await this.findOneOrFail(id, manager);
+        this.assertNoConflictingRemovalPayload(updateInventoryProductsDto);
 
-      const idsToDelete = this.extractExplicitProductIds(
-        updateInventoryProductsDto,
-      );
-      const requestedAdjustments = this.buildRequestedStock(
-        updateInventoryProductsDto,
-        false,
-        false,
-      );
-      if (!idsToDelete.length && !requestedAdjustments.length) {
-        throw new BadRequestException(
-          'Provide productIds or products to remove',
+        const idsToDelete = this.extractExplicitProductIds(
+          updateInventoryProductsDto,
         );
-      }
+        const requestedAdjustments = this.buildRequestedStock(
+          updateInventoryProductsDto,
+          false,
+          false,
+        );
+        if (!idsToDelete.length && !requestedAdjustments.length) {
+          throw new BadRequestException(
+            'Provide productIds or products to remove',
+          );
+        }
 
-      const deletedProductIds = await this.removeStock(
-        manager,
-        id,
-        requestedAdjustments,
-      );
-      const idsToRemove = Array.from(
-        new Set([...idsToDelete, ...deletedProductIds]),
-      );
-      if (idsToRemove.length) {
-        await manager.getRepository(InventoryProduct).delete({
-          inventoryId: id,
-          productId: In(idsToRemove),
-        });
-      }
+        const deletedProductIds = await this.removeStock(
+          manager,
+          id,
+          requestedAdjustments,
+        );
+        const idsToRemove = Array.from(
+          new Set([...idsToDelete, ...deletedProductIds]),
+        );
+        if (idsToRemove.length) {
+          await manager.getRepository(InventoryProduct).delete({
+            inventoryId: id,
+            productId: In(idsToRemove),
+          });
+        }
 
-      return this.findOneInternal(id, manager);
-    });
+        return this.findOneInternal(id, manager);
+      },
+    );
   }
 
+  /**
+   * Replaces current stock with a desired product snapshot and records positive deltas.
+   */
   async reconcileProducts(
     id: number,
     reconcileInventoryProductsDto: ReconcileInventoryProductsDto,
   ): Promise<Inventory> {
-    return this.dataSource.transaction(async (manager) => {
-      const inventory = await this.findOneOrFail(id, manager);
-      const requested = this.buildRequestedStock(
-        reconcileInventoryProductsDto,
-        false,
-        false,
-      );
+    return this.dataSource.transaction(
+      /** Reconciles rows and purchase events within one transaction. */
+      async (manager) => {
+        const inventory = await this.findOneOrFail(id, manager);
+        const requested = this.buildRequestedStock(
+          reconcileInventoryProductsDto,
+          false,
+          false,
+        );
 
-      const occurredAt = new Date();
-      const adjustments = await this.resolveStockAdjustments(
-        manager,
-        requested,
-      );
-      const desiredByProductId = new Map(
-        adjustments.map((item) => [item.productId, item]),
-      );
-      const currentRows = await manager.getRepository(InventoryProduct).find({
-        where: { inventoryId: id },
-        relations: ['product'],
-        order: { productId: 'ASC' },
-      });
-      const currentByProductId = new Map(
-        currentRows.map((row) => [row.productId, row]),
-      );
-      const allProductIds = Array.from(
-        new Set([...desiredByProductId.keys(), ...currentByProductId.keys()]),
-      ).sort((left, right) => left - right);
-
-      const toSave: InventoryProduct[] = [];
-      const toDeleteIds: number[] = [];
-
-      for (const productId of allProductIds) {
-        const current = currentByProductId.get(productId) ?? null;
-        const desired = desiredByProductId.get(productId) ?? null;
-        await this.reconcileProduct({
+        const occurredAt = new Date();
+        const adjustments = await this.resolveStockAdjustments(
           manager,
-          inventory,
-          inventoryId: id,
-          productId,
-          current,
-          desired,
-          toSave,
-          toDeleteIds,
-          occurredAt,
+          requested,
+        );
+        const desiredByProductId = new Map<number, ResolvedStockAdjustment>();
+        for (const adjustment of adjustments) {
+          desiredByProductId.set(adjustment.productId, adjustment);
+        }
+        const inventoryProductRepo = manager.getRepository(InventoryProduct);
+        const currentRows = await inventoryProductRepo.find({
+          where: { inventoryId: id },
+          select: {
+            id: true,
+            inventoryId: true,
+            productId: true,
+            qtyOnHandNormalized: true,
+            qtyOnHandInUnits: true,
+          },
+          loadEagerRelations: false,
+          order: { productId: 'ASC' },
         });
-      }
+        const currentByProductId = new Map<number, InventoryProduct>();
+        for (const row of currentRows) {
+          currentByProductId.set(row.productId, row);
+        }
+        const allProductIds = Array.from(
+          new Set([...desiredByProductId.keys(), ...currentByProductId.keys()]),
+        ).sort(
+          /** Keeps reconciliation order deterministic for persistence and errors. */
+          (left, right) => left - right,
+        );
 
-      if (toSave.length) {
-        await manager.getRepository(InventoryProduct).save(toSave);
-      }
-
-      if (toDeleteIds.length) {
-        await manager.getRepository(InventoryProduct).delete({
-          inventoryId: id,
-          productId: In(toDeleteIds),
+        const toSave: InventoryProduct[] = [];
+        const toDeleteIds: number[] = [];
+        const purchaseEvents: InventoryPurchaseEvent[] = [];
+        const productsToPrice = allProductIds.flatMap((productId) => {
+          const currentQty =
+            currentByProductId.get(productId)?.qtyOnHandNormalized ?? 0;
+          const desired = desiredByProductId.get(productId);
+          return desired && desired.qtyNormalized > currentQty
+            ? [desired.product]
+            : [];
         });
-      }
+        const pricesByProductId =
+          await this.productPricingService.resolvePricesForProductsAt(
+            productsToPrice,
+            occurredAt,
+            manager,
+          );
 
-      return this.findOneInternal(id, manager);
-    });
+        for (const productId of allProductIds) {
+          const current = currentByProductId.get(productId) ?? null;
+          const desired = desiredByProductId.get(productId) ?? null;
+          const event = this.reconcileProduct({
+            manager,
+            inventory,
+            inventoryId: id,
+            productId,
+            current,
+            desired,
+            toSave,
+            toDeleteIds,
+            occurredAt,
+            pricesByProductId,
+          });
+          if (event) {
+            purchaseEvents.push(event);
+          }
+        }
+
+        if (toSave.length) {
+          await inventoryProductRepo.save(toSave);
+        }
+
+        if (toDeleteIds.length) {
+          await inventoryProductRepo.delete({
+            inventoryId: id,
+            productId: In(toDeleteIds),
+          });
+        }
+
+        if (purchaseEvents.length) {
+          await manager
+            .getRepository(InventoryPurchaseEvent)
+            .save(purchaseEvents);
+        }
+
+        return this.findOneInternal(id, manager);
+      },
+    );
   }
 
-  private async reconcileProduct({
+  /**
+   * Queues one reconciled stock row and builds its optional positive-delta event.
+   */
+  private reconcileProduct({
     manager,
     inventory,
     inventoryId,
@@ -272,7 +358,8 @@ export class InventoryService {
     toSave,
     toDeleteIds,
     occurredAt,
-  }: ReconcileProductContext): Promise<void> {
+    pricesByProductId,
+  }: ReconcileProductContext): InventoryPurchaseEvent | null {
     const currentNormalized = current?.qtyOnHandNormalized ?? 0;
     const currentUnits = current?.qtyOnHandInUnits ?? 0;
     const nextNormalized = desired?.qtyNormalized ?? 0;
@@ -291,16 +378,20 @@ export class InventoryService {
       toSave,
       toDeleteIds,
     });
-    await this.recordPositiveReconciliationPurchase(
+    return this.buildPositiveReconciliationPurchaseEvent(
       manager,
       inventory,
       desired,
       deltaNormalized,
       deltaUnits,
       occurredAt,
+      pricesByProductId.get(productId),
     );
   }
 
+  /**
+   * Queues a stock row for insertion, update, or deletion after reconciliation.
+   */
   private queueReconciledRow({
     manager,
     inventoryId,
@@ -339,19 +430,23 @@ export class InventoryService {
     toSave.push(row);
   }
 
-  private async recordPositiveReconciliationPurchase(
+  /**
+   * Builds a purchase event only when reconciliation increases on-hand stock.
+   */
+  private buildPositiveReconciliationPurchaseEvent(
     manager: EntityManager,
     inventory: Inventory,
     desired: ResolvedStockAdjustment | null,
     deltaNormalized: number,
     deltaUnits: number,
     occurredAt: Date,
-  ): Promise<void> {
+    resolvedPrice: ResolvedProductPrice | undefined,
+  ): InventoryPurchaseEvent | null {
     if (desired == null || deltaNormalized <= 0) {
-      return;
+      return null;
     }
 
-    await this.recordPurchaseEvent(
+    return this.buildPurchaseEvent(
       manager,
       inventory,
       desired.product,
@@ -363,9 +458,13 @@ export class InventoryService {
         purchaseAccountingMode: PurchaseAccountingMode.PAID,
       },
       occurredAt,
+      resolvedPrice,
     );
   }
 
+  /**
+   * Deletes an inventory or reports that it does not exist.
+   */
   async remove(id: number): Promise<void> {
     const result = await this.inventoryRepo.delete(id);
     if (result.affected === 0) {
@@ -373,6 +472,9 @@ export class InventoryService {
     }
   }
 
+  /**
+   * Loads a lightweight inventory entity from the requested repository.
+   */
   private async findOneOrFail(
     id: number,
     manager?: EntityManager,
@@ -390,6 +492,9 @@ export class InventoryService {
     return inventory;
   }
 
+  /**
+   * Loads an inventory with product rows and derives its product count.
+   */
   private async findOneInternal(
     id: number,
     manager?: EntityManager,
@@ -407,6 +512,9 @@ export class InventoryService {
     return inventory;
   }
 
+  /**
+   * Normalizes legacy product identifiers and quantity-rich product inputs.
+   */
   private buildRequestedStock(
     dto:
       | CreateInventoryDto
@@ -418,22 +526,22 @@ export class InventoryService {
     const requested: RequestedStockItem[] = [];
 
     if (includeProductIds && 'productIds' in dto) {
-      (dto.productIds ?? []).forEach((productId) => {
+      for (const productId of dto.productIds ?? []) {
         requested.push({
           productId,
           qty: 1,
         });
-      });
+      }
     }
 
-    (dto.products ?? []).forEach((item) => {
+    for (const item of dto.products ?? []) {
       requested.push({
         productId: item.productId,
         qty: item.qty,
         qtyUnit: item.qtyUnit,
         purchaseAccountingMode: item.purchaseAccountingMode,
       });
-    });
+    }
 
     if (requirePayload && requested.length === 0) {
       throw new BadRequestException('Provide productIds or products');
@@ -442,21 +550,27 @@ export class InventoryService {
     return requested;
   }
 
+  /**
+   * Deduplicates product identifiers explicitly requested for full removal.
+   */
   private extractExplicitProductIds(dto: UpdateInventoryProductsDto): number[] {
     return Array.from(new Set(dto.productIds ?? []));
   }
 
+  /**
+   * Rejects ambiguous removals that target a product by both supported payload forms.
+   */
   private assertNoConflictingRemovalPayload(
     dto: UpdateInventoryProductsDto,
   ): void {
     const explicitIds = new Set(dto.productIds ?? []);
-    const conflictingIds = Array.from(
-      new Set(
-        (dto.products ?? [])
-          .map((item) => item.productId)
-          .filter((productId) => explicitIds.has(productId)),
-      ),
-    );
+    const conflictingIdSet = new Set<number>();
+    for (const item of dto.products ?? []) {
+      if (explicitIds.has(item.productId)) {
+        conflictingIdSet.add(item.productId);
+      }
+    }
+    const conflictingIds = Array.from(conflictingIdSet);
 
     if (conflictingIds.length) {
       throw new BadRequestException(
@@ -465,6 +579,9 @@ export class InventoryService {
     }
   }
 
+  /**
+   * Aggregates additions, updates stock rows, and batches purchase-event writes.
+   */
   private async addStock(
     manager: EntityManager,
     inventory: Inventory,
@@ -476,15 +593,36 @@ export class InventoryService {
     }
 
     const adjustments = await this.resolveStockAdjustments(manager, requested);
-    const existingRows = await manager.getRepository(InventoryProduct).findBy({
+    const inventoryProductRepo = manager.getRepository(InventoryProduct);
+    const adjustmentProductIds: number[] = [];
+    for (const adjustment of adjustments) {
+      adjustmentProductIds.push(adjustment.productId);
+    }
+    const existingRows = await inventoryProductRepo.findBy({
       inventoryId: inventory.id,
-      productId: In(adjustments.map((item) => item.productId)),
+      productId: In(adjustmentProductIds),
     });
-    const existingByProductId = new Map(
-      existingRows.map((row) => [row.productId, row]),
-    );
+    const existingByProductId = new Map<number, InventoryProduct>();
+    for (const row of existingRows) {
+      existingByProductId.set(row.productId, row);
+    }
 
     const toSave: InventoryProduct[] = [];
+    const purchaseEvents: InventoryPurchaseEvent[] = [];
+    const pricedAdjustments = adjustments.filter(
+      /** Excluded movements deliberately omit price snapshots and history lookups. */
+      (adjustment) =>
+        adjustment.purchaseAccountingMode !== PurchaseAccountingMode.EXCLUDED,
+    );
+    const pricesByProductId =
+      await this.productPricingService.resolvePricesForProductsAt(
+        pricedAdjustments.map(
+          /** Selects each aggregated adjustment's product for batch pricing. */
+          (adjustment) => adjustment.product,
+        ),
+        occurredAt,
+        manager,
+      );
 
     for (const adjustment of adjustments) {
       const existing = existingByProductId.get(adjustment.productId);
@@ -498,7 +636,7 @@ export class InventoryService {
         toSave.push(existing);
       } else {
         toSave.push(
-          manager.getRepository(InventoryProduct).create({
+          inventoryProductRepo.create({
             inventoryId: inventory.id,
             productId: adjustment.productId,
             qtyOnHandInUnits: adjustment.qtyOnHandInUnits,
@@ -507,18 +645,28 @@ export class InventoryService {
         );
       }
 
-      await this.recordPurchaseEvent(
+      const purchaseEvent = this.buildPurchaseEvent(
         manager,
         inventory,
         adjustment.product,
         adjustment,
         occurredAt,
+        pricesByProductId.get(adjustment.productId),
       );
+      if (purchaseEvent) {
+        purchaseEvents.push(purchaseEvent);
+      }
     }
 
-    await manager.getRepository(InventoryProduct).save(toSave);
+    await inventoryProductRepo.save(toSave);
+    if (purchaseEvents.length) {
+      await manager.getRepository(InventoryPurchaseEvent).save(purchaseEvents);
+    }
   }
 
+  /**
+   * Subtracts normalized stock and returns products whose rows reached zero.
+   */
   private async removeStock(
     manager: EntityManager,
     inventoryId: number,
@@ -529,18 +677,23 @@ export class InventoryService {
     }
 
     const adjustments = await this.resolveStockAdjustments(manager, requested);
+    const adjustmentProductIds: number[] = [];
+    for (const adjustment of adjustments) {
+      adjustmentProductIds.push(adjustment.productId);
+    }
     const existingRows = await manager.getRepository(InventoryProduct).findBy({
       inventoryId,
-      productId: In(adjustments.map((item) => item.productId)),
+      productId: In(adjustmentProductIds),
     });
-    const existingByProductId = new Map(
-      existingRows.map((row) => [row.productId, row]),
-    );
+    const existingByProductId = new Map<number, InventoryProduct>();
+    for (const row of existingRows) {
+      existingByProductId.set(row.productId, row);
+    }
 
     const toSave: InventoryProduct[] = [];
     const idsToDelete: number[] = [];
 
-    adjustments.forEach((adjustment) => {
+    for (const adjustment of adjustments) {
       const existing = existingByProductId.get(adjustment.productId);
       if (!existing) {
         throw new BadRequestException(
@@ -565,11 +718,11 @@ export class InventoryService {
 
       if (isNearZero(existing.qtyOnHandNormalized)) {
         idsToDelete.push(adjustment.productId);
-        return;
+        continue;
       }
 
       toSave.push(existing);
-    });
+    }
 
     if (toSave.length) {
       await manager.getRepository(InventoryProduct).save(toSave);
@@ -578,6 +731,9 @@ export class InventoryService {
     return idsToDelete;
   }
 
+  /**
+   * Resolves products, normalizes quantities, and aggregates duplicate product lines.
+   */
   private async resolveStockAdjustments(
     manager: EntityManager,
     requested: RequestedStockItem[],
@@ -586,16 +742,18 @@ export class InventoryService {
       return [];
     }
 
-    const products = await this.getProductsByIdsOrFail(
-      manager,
-      requested.map((item) => item.productId),
-    );
-    const productById = new Map(
-      products.map((product) => [product.id, product]),
-    );
+    const productIds: number[] = [];
+    for (const item of requested) {
+      productIds.push(item.productId);
+    }
+    const products = await this.getProductsByIdsOrFail(manager, productIds);
+    const productById = new Map<number, Product>();
+    for (const product of products) {
+      productById.set(product.id, product);
+    }
     const aggregated = new Map<number, ResolvedStockAdjustment>();
 
-    requested.forEach((item) => {
+    for (const item of requested) {
       const product = productById.get(item.productId);
       if (!product) {
         throw new NotFoundException(
@@ -616,7 +774,7 @@ export class InventoryService {
         current.qtyOnHandInUnits = clampNearZero(
           current.qtyOnHandInUnits + qtyOnHandInUnits,
         );
-        return;
+        continue;
       }
 
       aggregated.set(item.productId, {
@@ -631,11 +789,14 @@ export class InventoryService {
           product,
         ),
       });
-    });
+    }
 
     return Array.from(aggregated.values());
   }
 
+  /**
+   * Loads all unique products in one query and reports missing identifiers together.
+   */
   private async getProductsByIdsOrFail(
     manager: EntityManager,
     productIds: number[],
@@ -650,8 +811,16 @@ export class InventoryService {
       .findBy({ id: In(uniqueIds) });
 
     if (products.length !== uniqueIds.length) {
-      const foundIds = new Set(products.map((product) => product.id));
-      const missingIds = uniqueIds.filter((value) => !foundIds.has(value));
+      const foundIds = new Set<number>();
+      for (const product of products) {
+        foundIds.add(product.id);
+      }
+      const missingIds: number[] = [];
+      for (const productId of uniqueIds) {
+        if (!foundIds.has(productId)) {
+          missingIds.push(productId);
+        }
+      }
       throw new NotFoundException(
         `Product(s) with id(s) ${missingIds.join(', ')} not found`,
       );
@@ -660,7 +829,10 @@ export class InventoryService {
     return products;
   }
 
-  private async recordPurchaseEvent(
+  /**
+   * Builds a purchase event from a preloaded price for later batch persistence.
+   */
+  private buildPurchaseEvent(
     manager: EntityManager,
     inventory: Inventory,
     product: Product,
@@ -673,16 +845,15 @@ export class InventoryService {
       | 'purchaseAccountingMode'
     >,
     occurredAt: Date,
-  ): Promise<void> {
+    resolvedPrice: ResolvedProductPrice | undefined,
+  ): InventoryPurchaseEvent | null {
     if (adjustment.purchaseAccountingMode === PurchaseAccountingMode.EXCLUDED) {
-      return;
+      return null;
     }
 
-    const resolvedPrice = await this.productPricingService.resolvePriceAt(
-      product,
-      occurredAt,
-      manager,
-    );
+    if (!resolvedPrice) {
+      throw new Error(`Price was not resolved for product #${product.id}`);
+    }
     const expenseAmount =
       adjustment.purchaseAccountingMode === PurchaseAccountingMode.FREE
         ? 0
@@ -697,7 +868,7 @@ export class InventoryService {
       expenseAmount,
     );
 
-    const purchaseEvent = manager.getRepository(InventoryPurchaseEvent).create({
+    return manager.getRepository(InventoryPurchaseEvent).create({
       inventoryId: inventory.id,
       inventoryNameSnapshot: inventory.name,
       productId: product.id,
@@ -715,10 +886,11 @@ export class InventoryService {
       exclusionReason: null,
       occurredAt,
     });
-
-    await manager.getRepository(InventoryPurchaseEvent).save(purchaseEvent);
   }
 
+  /**
+   * Selects an explicit accounting mode or derives the legacy-compatible default.
+   */
   private resolveDefaultPurchaseAccountingMode(
     value: PurchaseAccountingMode | undefined,
     product: Product,
@@ -736,6 +908,9 @@ export class InventoryService {
       : PurchaseAccountingMode.PAID;
   }
 
+  /**
+   * Maps accounting mode and resolved expense data to the persisted pricing status.
+   */
   private resolvePurchasePricingStatus(
     mode: PurchaseAccountingMode,
     expenseAmount: number | null,

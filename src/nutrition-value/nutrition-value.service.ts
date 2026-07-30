@@ -1,31 +1,15 @@
-import {
-  BadRequestException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Product } from '../product/entities/product.entity';
 import { CreateNutritionValueDto } from './dto/create-nutrition-value.dto';
 import { UpdateNutritionValueDto } from './dto/update-nutrition-value.dto';
 import { NutritionValue } from './entities/nutrition-value.entity';
-import { NutritionKey } from './enums/nutrition-key.enum';
-import { NutritionUnit } from './enums/nutrition-unit.enum';
-
-const ALLOWED_UNITS_BY_KEY: Record<NutritionKey, NutritionUnit[]> = {
-  [NutritionKey.ENERGY_KCAL]: [NutritionUnit.KCAL],
-  [NutritionKey.ENERGY_KJ]: [NutritionUnit.KJ],
-  [NutritionKey.FAT]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.SATURATED_FAT]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.CARBOHYDRATE]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.SUGARS]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.PROTEIN]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.FIBER]: [NutritionUnit.G, NutritionUnit.MG],
-  [NutritionKey.SALT]: [NutritionUnit.G, NutritionUnit.MG],
-};
+import { assertNutritionUnitMatchesKey } from './nutrition-unit.util';
 
 @Injectable()
 export class NutritionValueService {
+  /** Creates a nutrition-value service with its relation repositories. */
   constructor(
     @InjectRepository(NutritionValue)
     private readonly nutritionRepo: Repository<NutritionValue>,
@@ -33,6 +17,7 @@ export class NutritionValueService {
     private readonly productRepo: Repository<Product>,
   ) {}
 
+  /** Validates and creates a nutrition value for an existing product. */
   async create(
     createNutritionValueDto: CreateNutritionValueDto,
   ): Promise<NutritionValue> {
@@ -45,7 +30,7 @@ export class NutritionValueService {
       );
     }
 
-    this.assertUnitMatchesKey(
+    assertNutritionUnitMatchesKey(
       createNutritionValueDto.nutritionKey,
       createNutritionValueDto.unit,
     );
@@ -61,10 +46,12 @@ export class NutritionValueService {
     return this.nutritionRepo.save(nv);
   }
 
+  /** Returns every nutrition value with its product relation. */
   findAll(): Promise<NutritionValue[]> {
     return this.nutritionRepo.find({ relations: ['product'] });
   }
 
+  /** Returns one nutrition value with its product or throws when absent. */
   async findOne(id: number): Promise<NutritionValue> {
     const nv = await this.nutritionRepo.findOne({
       where: { id },
@@ -76,6 +63,7 @@ export class NutritionValueService {
     return nv;
   }
 
+  /** Validates and persists a partial nutrition-value update. */
   async update(
     id: number,
     updateDto: UpdateNutritionValueDto,
@@ -95,33 +83,18 @@ export class NutritionValueService {
 
     const targetKey = updateDto.nutritionKey ?? nv.nutritionKey;
     const targetUnit = updateDto.unit ?? nv.unit;
-    this.assertUnitMatchesKey(targetKey, targetUnit);
+    assertNutritionUnitMatchesKey(targetKey, targetUnit);
 
     Object.assign(nv, rest);
 
     return this.nutritionRepo.save(nv);
   }
 
+  /** Deletes a nutrition value or throws when the identifier is unknown. */
   async remove(id: number): Promise<void> {
     const res = await this.nutritionRepo.delete(id);
     if (res.affected === 0) {
       throw new NotFoundException(`NutritionValue with id ${id} not found`);
-    }
-  }
-
-  private assertUnitMatchesKey(
-    key: NutritionKey | null | undefined,
-    unit: NutritionUnit | null | undefined,
-  ): void {
-    if (key == null || unit == null) {
-      return;
-    }
-
-    const allowedUnits = ALLOWED_UNITS_BY_KEY[key] ?? [];
-    if (!allowedUnits.includes(unit)) {
-      throw new BadRequestException(
-        `Invalid unit ${unit} for nutrition key ${key}. Allowed units: ${allowedUnits.join(', ')}`,
-      );
     }
   }
 }

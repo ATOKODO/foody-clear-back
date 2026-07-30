@@ -11,10 +11,12 @@ const PRODUCT_UNIT_PRICE_UNITS = new Set<ProductPriceUnit>([
   ProductPriceUnit.OTHER,
 ]);
 
+/** Checks whether a price unit represents a countable product container. */
 export function isProductUnitPriceUnit(priceUnit: ProductPriceUnit): boolean {
   return PRODUCT_UNIT_PRICE_UNITS.has(priceUnit);
 }
 
+/** Converts a normalized consumed quantity into its monetary expense. */
 export function resolveExpenseAmount(params: {
   price: number | null | undefined;
   priceUnit: ProductPriceUnit | null | undefined;
@@ -43,6 +45,7 @@ export function resolveExpenseAmount(params: {
   }
 }
 
+/** Rounds a monetary value to two decimal places. */
 export function roundCurrency(value: number): number {
   return Math.round(value * 100) / 100;
 }

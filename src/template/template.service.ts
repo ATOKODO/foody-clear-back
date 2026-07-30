@@ -15,35 +15,53 @@ import { Product } from 'src/product/entities/product.entity';
 import { Slot } from 'src/slot/entities/slot.entity';
 import { Inventory } from 'src/inventory/entities/inventory.entity';
 import { InventoryProduct } from 'src/inventory/entities/inventory-product.entity';
-import { NutritionValue } from 'src/nutrition-value/entities/nutrition-value.entity';
-import { NutritionKey } from 'src/nutrition-value/enums/nutrition-key.enum';
-import { NutritionReference } from 'src/nutrition-value/enums/nutrition-reference.enum';
-import { NutritionUnit } from 'src/nutrition-value/enums/nutrition-unit.enum';
 import { ProductQuantityInputUnit } from 'src/product/enums/product-quantity-input-unit.enum';
 import { QuantityUnit } from 'src/product/enums/quantity-unit.enum';
-import { computeQtyNormalized as computeProductQtyNormalized } from 'src/product/product-quantity.util';
+import { computeQtyNormalized } from 'src/product/product-quantity.util';
 import { DaySet } from 'src/day-set/entities/day-set.entity';
 import { TemplateAggregate } from 'src/contexts/planning/domain/aggregates/template.aggregate';
+import {
+  NutritionAccumulator,
+  NutritionTotals,
+} from 'src/contexts/planning/domain/services/nutrition-accumulator';
 import { MealPrepService } from 'src/meal-prep/meal-prep.service';
-
-type NutritionTotals = Record<string, number>;
-type NutritionTotalsOrStatus = Record<string, number | string>;
-
-type SlotDescriptor = {
-  slotId: number | null;
-  slotKey: string;
-  title: string;
-  sortOrder: number;
-  startTime: string | null;
-  endTime: string | null;
-  nutritionValue: NutritionTotals | null;
-};
+import {
+  buildSlotDescriptor,
+  NutritionSlotDescriptor as SlotDescriptor,
+  resolveStoredSlotKey,
+} from 'src/contexts/planning/domain/services/slot-resolver';
+import {
+  parsePositiveInt,
+  parsePositiveNumber,
+  parseRequiredString,
+} from 'src/shared/validation/request-value.util';
 
 type TemplateStockByInventory = {
   inventoryId: number;
   inventoryName: string;
   qtyAvailableNormalized: number;
   enoughStock: boolean;
+};
+
+type ResolvedProductRequirement = {
+  product: Product;
+  qtyNormalized: number;
+};
+
+type ResolvedTemplateItemRequirement = {
+  item: TemplateItem;
+  qtyNormalized: number;
+  requirements: Map<number, ResolvedProductRequirement>;
+};
+
+type ProductAvailability = {
+  totalAvailableNormalized: number;
+  qtyAvailableByInventoryId: Map<number, number>;
+};
+
+type TemplateStockContext = {
+  inventories: Inventory[];
+  availabilityByProductId: Map<number, ProductAvailability>;
 };
 
 type TemplateItemResponse = {
@@ -79,64 +97,12 @@ type TemplateItemResponse = {
   }>;
 };
 
-const INCOMPLETE_NUTRITION_VALUE = 'donnee incomplete';
-
-const NUTRITION_KEY_TO_RESPONSE_KEY: Record<NutritionKey, string> = {
-  [NutritionKey.ENERGY_KCAL]: 'energyKcal',
-  [NutritionKey.ENERGY_KJ]: 'energyKj',
-  [NutritionKey.FAT]: 'lipids',
-  [NutritionKey.SATURATED_FAT]: 'saturatedFats',
-  [NutritionKey.CARBOHYDRATE]: 'carbs',
-  [NutritionKey.SUGARS]: 'sugars',
-  [NutritionKey.PROTEIN]: 'proteins',
-  [NutritionKey.FIBER]: 'fiber',
-  [NutritionKey.SALT]: 'salt',
-};
-
-const NUTRITION_RESPONSE_KEY_ORDER = [
-  'energyKcal',
-  'energyKj',
-  'proteins',
-  'carbs',
-  'lipids',
-  'saturatedFats',
-  'sugars',
-  'fiber',
-  'salt',
-];
-
-const MASS_NUTRITION_FACTORS: Partial<Record<NutritionUnit, number>> = {
-  [NutritionUnit.G]: 1,
-  [NutritionUnit.MG]: 1 / 1000,
-};
-
-const NUTRITION_CONVERSION_FACTORS: Partial<
-  Record<NutritionKey, Partial<Record<NutritionUnit, number>>>
-> = {
-  [NutritionKey.ENERGY_KCAL]: {
-    [NutritionUnit.KCAL]: 1,
-    [NutritionUnit.KJ]: 1 / 4.184,
-  },
-  [NutritionKey.ENERGY_KJ]: {
-    [NutritionUnit.KJ]: 1,
-    [NutritionUnit.KCAL]: 4.184,
-  },
-  [NutritionKey.FAT]: MASS_NUTRITION_FACTORS,
-  [NutritionKey.SATURATED_FAT]: MASS_NUTRITION_FACTORS,
-  [NutritionKey.CARBOHYDRATE]: MASS_NUTRITION_FACTORS,
-  [NutritionKey.SUGARS]: MASS_NUTRITION_FACTORS,
-  [NutritionKey.PROTEIN]: MASS_NUTRITION_FACTORS,
-  [NutritionKey.FIBER]: MASS_NUTRITION_FACTORS,
-  [NutritionKey.SALT]: MASS_NUTRITION_FACTORS,
-};
-
-const NUTRITION_REFERENCE_DIVISORS: Record<NutritionReference, number> = {
-  [NutritionReference.PER_100G]: 100,
-  [NutritionReference.PER_100ML]: 100,
-};
-
 @Injectable()
 export class TemplateService {
+  /** Reuses the planning domain's canonical nutrition conversion and aggregation rules. */
+  private readonly nutritionAccumulator = new NutritionAccumulator();
+
+  /** Initializes repositories and meal-preparation resolution dependencies. */
   constructor(
     @InjectRepository(Template)
     private readonly templateRepo: Repository<Template>,
@@ -162,22 +128,41 @@ export class TemplateService {
     private readonly mealPrepService: MealPrepService,
   ) {}
 
+  /** Creates a template with a validated title and returns its API projection. */
   async create(dto: CreateTemplateDto) {
     const template = this.templateRepo.create({
-      title: this.parseRequiredString(dto.title, 'title'),
+      title: parseRequiredString(dto.title, 'title'),
     });
     const saved = await this.templateRepo.save(template);
     return this.buildTemplateResponse(saved, null);
   }
 
+  /** Lists template projections while batching shared stock lookups across templates. */
   async findAll() {
     const templates = await this.loadTemplates();
+    const requirementsByTemplate = await Promise.all(
+      templates.map(
+        /** Resolves every template's items concurrently before shared stock loading. */
+        (template) => this.resolveTemplateItemRequirements(template),
+      ),
+    );
+    const stockContext = await this.loadTemplateStockContext(
+      requirementsByTemplate.flat(),
+    );
 
-    return Promise.all(
-      templates.map((template) => this.buildTemplateResponse(template, null)),
+    return templates.map(
+      /** Builds each response from its matching requirements and shared stock context. */
+      (template, index) =>
+        this.buildTemplateResponsePayload(
+          template,
+          null,
+          requirementsByTemplate[index],
+          stockContext,
+        ),
     );
   }
 
+  /** Returns one template and optionally compares it with a valid day set. */
   async findOne(id: number, compareDaySetId?: number) {
     const template = await this.findTemplateOrFail(id);
     const compareDaySet =
@@ -190,15 +175,17 @@ export class TemplateService {
     return this.buildTemplateResponse(template, compareDaySet);
   }
 
+  /** Updates mutable template fields and returns the refreshed projection. */
   async update(id: number, dto: UpdateTemplateDto) {
     const template = await this.findTemplateOrFail(id);
     if (Object.hasOwn(dto, 'title')) {
-      template.title = this.parseRequiredString(dto.title, 'title');
+      template.title = parseRequiredString(dto.title, 'title');
     }
     const saved = await this.templateRepo.save(template);
     return this.buildTemplateResponse(saved, null);
   }
 
+  /** Deletes a template or reports that the requested identifier is unknown. */
   async remove(id: number): Promise<void> {
     const result = await this.templateRepo.delete(id);
     if (result.affected === 0) {
@@ -206,6 +193,7 @@ export class TemplateService {
     }
   }
 
+  /** Adds a validated product, dish, or meal item to a template. */
   async createItem(templateId: number, dto: CreateTemplateItemDto) {
     const template = await this.findTemplateOrFail(templateId);
     const item = await this.buildTemplateItem(template, dto);
@@ -213,6 +201,7 @@ export class TemplateService {
     return this.findOne(templateId);
   }
 
+  /** Updates a template item while enforcing ownership and type invariants. */
   async updateItem(
     templateId: number,
     itemId: number,
@@ -238,12 +227,13 @@ export class TemplateService {
     return this.findOne(templateId);
   }
 
+  /** Applies quantity fields that were explicitly supplied by an item update. */
   private updateTemplateItemQuantity(
     item: TemplateItem,
     dto: UpdateTemplateItemDto,
   ): void {
     if (Object.hasOwn(dto, 'qty')) {
-      item.qty = this.parsePositiveNumber(dto.qty, 'qty');
+      item.qty = parsePositiveNumber(dto.qty, 'qty');
     }
 
     if (Object.hasOwn(dto, 'qtyUnit')) {
@@ -252,6 +242,7 @@ export class TemplateService {
     }
   }
 
+  /** Routes an item update to the resolver for its resulting item type. */
   private async updateTemplateItemType(
     item: TemplateItem,
     dto: UpdateTemplateItemDto,
@@ -274,12 +265,13 @@ export class TemplateService {
     await this.updateMealTemplateItem(item, dto);
   }
 
+  /** Resolves a product item and recomputes its normalized quantity. */
   private async updateProductTemplateItem(
     item: TemplateItem,
     dto: UpdateTemplateItemDto,
   ): Promise<void> {
     const productId = Object.hasOwn(dto, 'productId')
-      ? this.parsePositiveInt(dto.productId, 'productId')
+      ? parsePositiveInt(dto.productId, 'productId')
       : (item.productId ?? item.product?.id);
     if (!productId) {
       throw new BadRequestException(
@@ -289,25 +281,19 @@ export class TemplateService {
 
     item.product = await this.findProductById(productId);
     item.productId = item.product.id;
-    item.dish = null;
-    item.dishId = null;
-    item.meal = null;
-    item.mealId = null;
+    this.clearUnselectedItemRelations(item, 'product');
     const qtyUnit = item.qtyUnit ?? this.getDefaultInputUnit(item.product);
     item.qtyUnit = qtyUnit;
-    item.qtyNormalized = this.computeQtyNormalized(
-      item.product,
-      item.qty,
-      qtyUnit,
-    );
+    item.qtyNormalized = computeQtyNormalized(item.product, item.qty, qtyUnit);
   }
 
+  /** Resolves a dish item and removes mutually exclusive product and meal links. */
   private async updateDishTemplateItem(
     item: TemplateItem,
     dto: UpdateTemplateItemDto,
   ): Promise<void> {
     const dishId = Object.hasOwn(dto, 'dishId')
-      ? this.parsePositiveInt(dto.dishId, 'dishId')
+      ? parsePositiveInt(dto.dishId, 'dishId')
       : (item.dishId ?? item.dish?.id);
     if (!dishId) {
       throw new BadRequestException(
@@ -317,19 +303,17 @@ export class TemplateService {
 
     item.dish = await this.mealPrepService.findDishEntityOrFail(dishId);
     item.dishId = item.dish.id;
-    item.product = null;
-    item.productId = null;
-    item.meal = null;
-    item.mealId = null;
+    this.clearUnselectedItemRelations(item, 'dish');
     item.qtyNormalized = item.qty;
   }
 
+  /** Resolves a meal item and removes mutually exclusive product and dish links. */
   private async updateMealTemplateItem(
     item: TemplateItem,
     dto: UpdateTemplateItemDto,
   ): Promise<void> {
     const mealId = Object.hasOwn(dto, 'mealId')
-      ? this.parsePositiveInt(dto.mealId, 'mealId')
+      ? parsePositiveInt(dto.mealId, 'mealId')
       : (item.mealId ?? item.meal?.id);
     if (!mealId) {
       throw new BadRequestException(
@@ -339,13 +323,30 @@ export class TemplateService {
 
     item.meal = await this.mealPrepService.findMealEntityOrFail(mealId);
     item.mealId = item.meal.id;
-    item.product = null;
-    item.productId = null;
-    item.dish = null;
-    item.dishId = null;
+    this.clearUnselectedItemRelations(item, 'meal');
     item.qtyNormalized = item.qty;
   }
 
+  /** Clears entity relations that are incompatible with the selected item type. */
+  private clearUnselectedItemRelations(
+    item: TemplateItem,
+    selectedType: TemplateItemResponse['itemType'],
+  ): void {
+    if (selectedType !== 'product') {
+      item.product = null;
+      item.productId = null;
+    }
+    if (selectedType !== 'dish') {
+      item.dish = null;
+      item.dishId = null;
+    }
+    if (selectedType !== 'meal') {
+      item.meal = null;
+      item.mealId = null;
+    }
+  }
+
+  /** Updates an item's optional slot and derives its key when none is supplied. */
   private async updateTemplateItemSlot(
     item: TemplateItem,
     dto: UpdateTemplateItemDto,
@@ -362,14 +363,13 @@ export class TemplateService {
       return;
     }
 
-    item.slot = await this.findSlotById(
-      this.parsePositiveInt(dto.slotId, 'slotId'),
-    );
+    item.slot = await this.findSlotById(parsePositiveInt(dto.slotId, 'slotId'));
     if (!Object.hasOwn(dto, 'slotKey')) {
       item.slotKey = item.slot.key;
     }
   }
 
+  /** Removes an item that belongs to the requested template. */
   async removeItem(templateId: number, itemId: number) {
     await this.findTemplateOrFail(templateId);
     const item = await this.findTemplateItemOrFail(itemId);
@@ -378,6 +378,7 @@ export class TemplateService {
     return this.findOne(templateId);
   }
 
+  /** Ensures a template references only slots available in the supplied day set. */
   async ensureTemplateSlotsMatchDaySet(
     templateId: number,
     daySet: DaySet | null,
@@ -390,13 +391,93 @@ export class TemplateService {
     this.assertTemplateMatchesDaySet(template, daySet);
   }
 
+  /** Builds one complete template response with freshly loaded stock data. */
   private async buildTemplateResponse(
     template: Template,
     compareDaySet: DaySet | null,
   ) {
+    const itemRequirements =
+      await this.resolveTemplateItemRequirements(template);
+    const stockContext = await this.loadTemplateStockContext(itemRequirements);
+
+    return this.buildTemplateResponsePayload(
+      template,
+      compareDaySet,
+      itemRequirements,
+      stockContext,
+    );
+  }
+
+  /** Resolves normalized product requirements for every item in a template. */
+  private resolveTemplateItemRequirements(
+    template: Template,
+  ): Promise<ResolvedTemplateItemRequirement[]> {
+    return Promise.all(
+      (template.items ?? []).map(
+        /** Resolves one template item into normalized product requirements. */
+        async (item) => ({
+          item,
+          qtyNormalized: this.resolveStoredQtyNormalized(item),
+          requirements:
+            await this.mealPrepService.resolveTemplateItemRequirements(item),
+        }),
+      ),
+    );
+  }
+
+  /** Loads inventory availability once for a group of resolved template items. */
+  private async loadTemplateStockContext(
+    itemRequirements: ResolvedTemplateItemRequirement[],
+  ): Promise<TemplateStockContext> {
+    if (itemRequirements.length === 0) {
+      return {
+        inventories: [],
+        availabilityByProductId: new Map(),
+      };
+    }
+
+    const productIds = Array.from(
+      new Set(
+        itemRequirements.flatMap(
+          /** Extracts product identifiers from one item's resolved requirements. */
+          ({ requirements }) => Array.from(requirements.keys()),
+        ),
+      ),
+    );
+    const [inventories, inventoryProducts] = await Promise.all([
+      this.inventoryRepo.find({
+        order: { name: 'ASC', id: 'ASC' },
+      }),
+      productIds.length > 0
+        ? this.inventoryProductRepo.find({
+            where: { productId: In(productIds) },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    return {
+      inventories,
+      availabilityByProductId: this.buildAvailabilityByProductId(
+        productIds,
+        inventories,
+        inventoryProducts,
+      ),
+    };
+  }
+
+  /** Assembles a template projection from pre-resolved items and shared stock data. */
+  private buildTemplateResponsePayload(
+    template: Template,
+    compareDaySet: DaySet | null,
+    itemRequirements: ResolvedTemplateItemRequirement[],
+    stockContext: TemplateStockContext,
+  ) {
+    const { inventories, availabilityByProductId } = stockContext;
     const comparisonTargets = compareDaySet
-      ? this.asNullableNutritionTotals(
-          this.extractNutritionTotals(compareDaySet.nutritionValues),
+      ? this.nutritionAccumulator.asNullableNutritionTotals(
+          this.nutritionAccumulator.extractNutritionTotals(
+            compareDaySet.nutritionValues,
+          ),
         )
       : null;
     const slots = this.buildComparisonSlots(template, compareDaySet);
@@ -405,46 +486,18 @@ export class TemplateService {
       { descriptor: SlotDescriptor; items: TemplateItemResponse[] }
     >();
 
-    slots.forEach((slot) => {
-      slotMap.set(slot.slotKey, {
-        descriptor: slot,
-        items: [],
-      });
-    });
-
-    const itemRequirements = await Promise.all(
-      (template.items ?? []).map(async (item) => ({
-        item,
-        qtyNormalized: this.resolveStoredQtyNormalized(item),
-        requirements:
-          await this.mealPrepService.resolveTemplateItemRequirements(item),
-      })),
-    );
-
-    const productIds = Array.from(
-      new Set(
-        itemRequirements.flatMap(({ requirements }) =>
-          Array.from(requirements.keys()),
-        ),
-      ),
-    );
-    const [inventories, inventoryProducts] = await Promise.all([
-      this.inventoryRepo.find({
-        order: { name: 'ASC', id: 'ASC' },
-      }),
-      productIds.length
-        ? this.inventoryProductRepo.find({
-            where: { productId: In(productIds) },
-          })
-        : Promise.resolve([]),
-    ]);
-    const availabilityByProductId = this.buildAvailabilityByProductId(
-      productIds,
-      inventories,
-      inventoryProducts,
+    slots.forEach(
+      /** Initializes an aggregation bucket for one comparison slot. */
+      (slot) => {
+        slotMap.set(slot.slotKey, {
+          descriptor: slot,
+          items: [],
+        });
+      },
     );
 
     const items = itemRequirements.map(
+      /** Builds one item projection and attaches it to its matching slot bucket. */
       ({ item, qtyNormalized, requirements }) => {
         const resolvedProducts =
           this.mealPrepService.buildResolvedProductPayload(requirements);
@@ -471,7 +524,7 @@ export class TemplateService {
           qtyUnit: item.qtyUnit ?? null,
           qtyNormalized,
           slotId: item.slot?.id ?? null,
-          slotKey: this.resolveStoredSlotKey(item),
+          slotKey: resolveStoredSlotKey(item),
           preferredTime: item.preferredTime || '06:00:00',
           nutritionValue: this.computeRequirementsNutritionValue(requirements),
           stockAvailability: stock.stockAvailability,
@@ -490,26 +543,29 @@ export class TemplateService {
       },
     );
 
-    const totalsBySlot = Array.from(slotMap.values()).map((entry) => {
-      const slotTargets = entry.descriptor.nutritionValue;
-      const slotAggregation = this.aggregateNutrition(
-        entry.items,
-        slotTargets ? Object.keys(slotTargets) : [],
-      );
+    const totalsBySlot = Array.from(slotMap.values()).map(
+      /** Aggregates nutrition totals and target deltas for one slot bucket. */
+      (entry) => {
+        const slotTargets = entry.descriptor.nutritionValue;
+        const slotAggregation = this.nutritionAccumulator.aggregateNutrition(
+          entry.items,
+          slotTargets ? Object.keys(slotTargets) : [],
+        );
 
-      return {
-        slot: entry.descriptor,
-        ...slotAggregation.totals,
-        targets: slotTargets,
-        deltaToTargets: this.computeDeltaToTargets(
-          slotAggregation.totals,
-          slotTargets,
-        ),
-        incompleteNutritionKeys: slotAggregation.incompleteNutritionKeys,
-      };
-    });
+        return {
+          slot: entry.descriptor,
+          ...slotAggregation.totals,
+          targets: slotTargets,
+          deltaToTargets: this.nutritionAccumulator.computeDeltaToTargets(
+            slotAggregation.totals,
+            slotTargets,
+          ),
+          incompleteNutritionKeys: slotAggregation.incompleteNutritionKeys,
+        };
+      },
+    );
 
-    const dayAggregation = this.aggregateNutrition(
+    const dayAggregation = this.nutritionAccumulator.aggregateNutrition(
       items,
       comparisonTargets ? Object.keys(comparisonTargets) : [],
     );
@@ -530,7 +586,7 @@ export class TemplateService {
         bySlot: totalsBySlot,
         dayTotal: dayAggregation.totals,
         targets: comparisonTargets,
-        deltaToTargets: this.computeDeltaToTargets(
+        deltaToTargets: this.nutritionAccumulator.computeDeltaToTargets(
           dayAggregation.totals,
           comparisonTargets,
         ),
@@ -540,6 +596,7 @@ export class TemplateService {
     };
   }
 
+  /** Merges day-set slots with additional slots referenced only by template items. */
   private buildComparisonSlots(
     template: Template,
     compareDaySet: DaySet | null,
@@ -548,112 +605,105 @@ export class TemplateService {
 
     (compareDaySet?.slots ?? [])
       .slice()
-      .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
-      .forEach((slot) => {
-        descriptors.set(slot.key, this.buildSlotDescriptor(slot));
-      });
+      .sort(
+        /** Orders day-set slots by configured position and stable identifier. */
+        (a, b) => a.sortOrder - b.sortOrder || a.id - b.id,
+      )
+      .forEach(
+        /** Adds one day-set slot descriptor to the keyed collection. */
+        (slot) => {
+          descriptors.set(
+            slot.key,
+            buildSlotDescriptor(slot, this.nutritionAccumulator),
+          );
+        },
+      );
 
-    (template.items ?? []).forEach((item, index) => {
-      const slotKey = this.resolveStoredSlotKey(item);
-      if (!slotKey || descriptors.has(slotKey)) {
-        return;
-      }
+    (template.items ?? []).forEach(
+      /** Adds a fallback descriptor when an item's slot is absent from the day set. */
+      (item, index) => {
+        const slotKey = resolveStoredSlotKey(item);
+        if (!slotKey || descriptors.has(slotKey)) {
+          return;
+        }
 
-      descriptors.set(slotKey, {
-        slotId: item.slot?.id ?? null,
-        slotKey,
-        title: item.slot?.title ?? slotKey,
-        sortOrder: item.slot?.sortOrder ?? 1000 + index,
-        startTime: item.slot?.startTime ?? null,
-        endTime: item.slot?.endTime ?? null,
-        nutritionValue: null,
-      });
-    });
+        descriptors.set(slotKey, {
+          slotId: item.slot?.id ?? null,
+          slotKey,
+          title: item.slot?.title ?? slotKey,
+          sortOrder: item.slot?.sortOrder ?? 1000 + index,
+          startTime: item.slot?.startTime ?? null,
+          endTime: item.slot?.endTime ?? null,
+          nutritionValue: null,
+        });
+      },
+    );
 
     return Array.from(descriptors.values()).sort(
+      /** Produces stable response ordering for merged slot descriptors. */
       (left, right) =>
         left.sortOrder - right.sortOrder ||
         left.title.localeCompare(right.title, 'fr'),
     );
   }
 
+  /** Indexes normalized inventory availability by product and inventory identifiers. */
   private buildAvailabilityByProductId(
     productIds: number[],
     inventories: Inventory[],
     inventoryProducts: InventoryProduct[],
-  ): Map<
-    number,
-    {
-      totalAvailableNormalized: number;
-      stockByInventory: Array<{
-        inventoryId: number;
-        inventoryName: string;
-        qtyAvailableNormalized: number;
-      }>;
-    }
-  > {
+  ): Map<number, ProductAvailability> {
     const inventoryProductsByProductId = new Map<number, Map<number, number>>();
 
-    inventoryProducts.forEach((inventoryProduct) => {
-      const byInventory =
-        inventoryProductsByProductId.get(inventoryProduct.productId) ??
-        new Map<number, number>();
-      byInventory.set(
-        inventoryProduct.inventoryId,
-        this.roundNumber(inventoryProduct.qtyOnHandNormalized ?? 0),
-      );
-      inventoryProductsByProductId.set(inventoryProduct.productId, byInventory);
-    });
+    inventoryProducts.forEach(
+      /** Indexes one stock row under its product and inventory identifiers. */
+      (inventoryProduct) => {
+        const byInventory =
+          inventoryProductsByProductId.get(inventoryProduct.productId) ??
+          new Map<number, number>();
+        byInventory.set(
+          inventoryProduct.inventoryId,
+          this.roundNumber(inventoryProduct.qtyOnHandNormalized ?? 0),
+        );
+        inventoryProductsByProductId.set(
+          inventoryProduct.productId,
+          byInventory,
+        );
+      },
+    );
 
     return new Map(
-      productIds.map((productId) => {
-        const qtyByInventory =
-          inventoryProductsByProductId.get(productId) ??
-          new Map<number, number>();
-        const stockByInventory = inventories.map((inventory) => ({
-          inventoryId: inventory.id,
-          inventoryName: inventory.name,
-          qtyAvailableNormalized: this.roundNumber(
-            qtyByInventory.get(inventory.id) ?? 0,
-          ),
-        }));
-
-        return [
-          productId,
-          {
-            totalAvailableNormalized: this.roundNumber(
-              stockByInventory.reduce(
-                (sum, entry) => sum + entry.qtyAvailableNormalized,
-                0,
-              ),
+      productIds.map(
+        /** Builds aggregate and indexed availability for one required product. */
+        (productId) => {
+          const qtyByInventory =
+            inventoryProductsByProductId.get(productId) ??
+            new Map<number, number>();
+          const totalAvailableNormalized = this.roundNumber(
+            inventories.reduce(
+              /** Sums this product's indexed availability across inventories. */
+              (sum, inventory) => sum + (qtyByInventory.get(inventory.id) ?? 0),
+              0,
             ),
-            stockByInventory,
-          },
-        ] as const;
-      }),
+          );
+
+          return [
+            productId,
+            {
+              totalAvailableNormalized,
+              qtyAvailableByInventoryId: qtyByInventory,
+            },
+          ] as const;
+        },
+      ),
     );
   }
 
+  /** Computes aggregate and per-inventory stock coverage for one template item. */
   private buildTemplateItemStock(
-    requirements: Map<
-      number,
-      {
-        product: Product;
-        qtyNormalized: number;
-      }
-    >,
+    requirements: Map<number, ResolvedProductRequirement>,
     inventories: Inventory[],
-    availabilityByProductId: Map<
-      number,
-      {
-        totalAvailableNormalized: number;
-        stockByInventory: Array<{
-          inventoryId: number;
-          inventoryName: string;
-          qtyAvailableNormalized: number;
-        }>;
-      }
-    >,
+    availabilityByProductId: Map<number, ProductAvailability>,
   ): {
     stockAvailability: TemplateItemResponse['stockAvailability'];
     stockByInventory: TemplateStockByInventory[];
@@ -670,15 +720,18 @@ export class TemplateService {
         enoughStock: boolean;
       }
     >(
-      inventories.map((inventory) => [
-        inventory.id,
-        {
-          inventoryId: inventory.id,
-          inventoryName: inventory.name,
-          qtyAvailableNormalized: 0,
-          enoughStock: true,
-        },
-      ]),
+      inventories.map(
+        /** Initializes one per-inventory accumulator for the item. */
+        (inventory) => [
+          inventory.id,
+          {
+            inventoryId: inventory.id,
+            inventoryName: inventory.name,
+            qtyAvailableNormalized: 0,
+            enoughStock: true,
+          },
+        ],
+      ),
     );
 
     for (const { product, qtyNormalized } of requirements.values()) {
@@ -690,26 +743,25 @@ export class TemplateService {
       enoughStock =
         enoughStock && availableQtyNormalized + 1e-6 >= qtyNormalized;
 
-      inventories.forEach((inventory) => {
-        const current = stockByInventory.get(inventory.id);
-        const inventoryStock =
-          availability?.stockByInventory.find(
-            (entry) => entry.inventoryId === inventory.id,
-          ) ?? null;
-        const nextAvailable =
-          (current?.qtyAvailableNormalized ?? 0) +
-          (inventoryStock?.qtyAvailableNormalized ?? 0);
+      inventories.forEach(
+        /** Accumulates this product's quantity and coverage into one inventory. */
+        (inventory) => {
+          const current = stockByInventory.get(inventory.id);
+          const inventoryQtyAvailable =
+            availability?.qtyAvailableByInventoryId.get(inventory.id) ?? 0;
+          const nextAvailable =
+            (current?.qtyAvailableNormalized ?? 0) + inventoryQtyAvailable;
 
-        stockByInventory.set(inventory.id, {
-          inventoryId: inventory.id,
-          inventoryName: inventory.name,
-          qtyAvailableNormalized: this.roundNumber(nextAvailable),
-          enoughStock:
-            (current?.enoughStock ?? true) &&
-            (inventoryStock?.qtyAvailableNormalized ?? 0) + 1e-6 >=
-              qtyNormalized,
-        });
-      });
+          stockByInventory.set(inventory.id, {
+            inventoryId: inventory.id,
+            inventoryName: inventory.name,
+            qtyAvailableNormalized: this.roundNumber(nextAvailable),
+            enoughStock:
+              (current?.enoughStock ?? true) &&
+              inventoryQtyAvailable + 1e-6 >= qtyNormalized,
+          });
+        },
+      );
     }
 
     return {
@@ -719,6 +771,7 @@ export class TemplateService {
         requestedQtyNormalized: this.roundNumber(requestedQtyNormalized),
       },
       stockByInventory: Array.from(stockByInventory.values()).sort(
+        /** Keeps inventory stock output stable by name and identifier. */
         (left, right) =>
           left.inventoryName.localeCompare(right.inventoryName, 'fr') ||
           left.inventoryId - right.inventoryId,
@@ -726,15 +779,16 @@ export class TemplateService {
     };
   }
 
+  /** Builds a new type-safe template item with all exclusive relations set. */
   private async buildTemplateItem(
     template: Template,
     dto: CreateTemplateItemDto,
   ): Promise<TemplateItem> {
-    const qty = this.parsePositiveNumber(dto.qty, 'qty');
+    const qty = parsePositiveNumber(dto.qty, 'qty');
     const slot =
       dto.slotId == null
         ? null
-        : await this.findSlotById(this.parsePositiveInt(dto.slotId, 'slotId'));
+        : await this.findSlotById(parsePositiveInt(dto.slotId, 'slotId'));
     const itemType = this.parseItemType(dto.itemType, 'itemType');
     const base = {
       template,
@@ -749,7 +803,7 @@ export class TemplateService {
 
     if (itemType === 'dish') {
       const dish = await this.mealPrepService.findDishEntityOrFail(
-        this.parsePositiveInt(dto.dishId, 'dishId'),
+        parsePositiveInt(dto.dishId, 'dishId'),
       );
       return this.templateItemRepo.create({
         ...base,
@@ -769,7 +823,7 @@ export class TemplateService {
 
     if (itemType === 'meal') {
       const meal = await this.mealPrepService.findMealEntityOrFail(
-        this.parsePositiveInt(dto.mealId, 'mealId'),
+        parsePositiveInt(dto.mealId, 'mealId'),
       );
       return this.templateItemRepo.create({
         ...base,
@@ -788,7 +842,7 @@ export class TemplateService {
     }
 
     const product = await this.findProductById(
-      this.parsePositiveInt(dto.productId, 'productId'),
+      parsePositiveInt(dto.productId, 'productId'),
     );
     const qtyUnit =
       dto.qtyUnit == null
@@ -804,10 +858,11 @@ export class TemplateService {
       meal: null,
       mealId: null,
       qtyUnit,
-      qtyNormalized: this.computeQtyNormalized(product, qty, qtyUnit),
+      qtyNormalized: computeQtyNormalized(product, qty, qtyUnit),
     });
   }
 
+  /** Loads a template projection source or raises a not-found error. */
   private async findTemplateOrFail(id: number): Promise<Template> {
     const [template] = await this.loadTemplates([id]);
 
@@ -818,6 +873,7 @@ export class TemplateService {
     return template;
   }
 
+  /** Loads templates and attaches their items with a fixed two-query strategy. */
   private async loadTemplates(ids?: number[]): Promise<Template[]> {
     const templateQuery = this.templateRepo
       .createQueryBuilder('template')
@@ -833,7 +889,10 @@ export class TemplateService {
       return [];
     }
 
-    const templateIds = templates.map((template) => template.id);
+    const templateIds = templates.map(
+      /** Extracts identifiers for the batched template-item query. */
+      (template) => template.id,
+    );
     const items = await this.templateItemRepo.find({
       where: {
         template: {
@@ -847,24 +906,31 @@ export class TemplateService {
     });
 
     const itemsByTemplateId = new Map<number, TemplateItem[]>();
-    items.forEach((item) => {
-      const templateId = item.template?.id;
-      if (typeof templateId !== 'number') {
-        return;
-      }
+    items.forEach(
+      /** Groups one loaded item under its owning template identifier. */
+      (item) => {
+        const templateId = item.template?.id;
+        if (typeof templateId !== 'number') {
+          return;
+        }
 
-      const bucket = itemsByTemplateId.get(templateId) ?? [];
-      bucket.push(item);
-      itemsByTemplateId.set(templateId, bucket);
-    });
+        const bucket = itemsByTemplateId.get(templateId) ?? [];
+        bucket.push(item);
+        itemsByTemplateId.set(templateId, bucket);
+      },
+    );
 
-    templates.forEach((template) => {
-      template.items = itemsByTemplateId.get(template.id) ?? [];
-    });
+    templates.forEach(
+      /** Attaches each grouped item array to its template entity. */
+      (template) => {
+        template.items = itemsByTemplateId.get(template.id) ?? [];
+      },
+    );
 
     return templates;
   }
 
+  /** Loads a fully hydrated template item or raises a not-found error. */
   private async findTemplateItemOrFail(itemId: number): Promise<TemplateItem> {
     const item = await this.templateItemRepo.findOne({
       where: { id: itemId },
@@ -905,6 +971,7 @@ export class TemplateService {
     return item;
   }
 
+  /** Loads a product required by a template item. */
   private async findProductById(productId: number): Promise<Product> {
     const product = await this.productRepo.findOne({
       where: { id: productId },
@@ -915,6 +982,7 @@ export class TemplateService {
     return product;
   }
 
+  /** Loads a slot required by a template item. */
   private async findSlotById(slotId: number): Promise<Slot> {
     const slot = await this.slotRepo.findOne({ where: { id: slotId } });
     if (!slot) {
@@ -923,6 +991,7 @@ export class TemplateService {
     return slot;
   }
 
+  /** Loads a day set with nutrition targets used for template comparison. */
   private async findDaySetOrFail(id: number): Promise<DaySet> {
     const daySet = await this.daySetRepo.findOne({
       where: { id },
@@ -941,13 +1010,20 @@ export class TemplateService {
     return daySet;
   }
 
+  /** Rejects template slots that are absent from the selected day set. */
   private assertTemplateMatchesDaySet(
     template: Template,
     daySet: DaySet,
   ): void {
     const invalidSlotIds = TemplateAggregate.getInvalidSlotIds(
-      (template.items ?? []).map((item) => item.slot?.id ?? null),
-      (daySet.slots ?? []).map((slot) => slot.id),
+      (template.items ?? []).map(
+        /** Extracts each optional item slot identifier for compatibility checks. */
+        (item) => item.slot?.id ?? null,
+      ),
+      (daySet.slots ?? []).map(
+        /** Extracts allowed slot identifiers from the selected day set. */
+        (slot) => slot.id,
+      ),
     );
 
     if (invalidSlotIds.length > 0) {
@@ -957,6 +1033,7 @@ export class TemplateService {
     }
   }
 
+  /** Rejects access to an item through a template that does not own it. */
   private assertTemplateItemBelongsToTemplate(
     item: TemplateItem,
     templateId: number,
@@ -968,37 +1045,7 @@ export class TemplateService {
     }
   }
 
-  private parseRequiredString(value: unknown, field: string): string {
-    if (typeof value !== 'string') {
-      throw new BadRequestException(`${field} must be a string`);
-    }
-
-    const normalized = value.trim();
-    if (!normalized.length) {
-      throw new BadRequestException(`${field} must not be empty`);
-    }
-
-    return normalized;
-  }
-
-  private parsePositiveInt(value: unknown, field: string): number {
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed < 1) {
-      throw new BadRequestException(`${field} must be an integer >= 1`);
-    }
-
-    return parsed;
-  }
-
-  private parsePositiveNumber(value: unknown, field: string): number {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      throw new BadRequestException(`${field} must be a number > 0`);
-    }
-
-    return parsed;
-  }
-
+  /** Parses an optional trimmed string, mapping empty content to null. */
   private parseNullableString(value: unknown, field: string): string | null {
     if (value == null) {
       return null;
@@ -1012,6 +1059,7 @@ export class TemplateService {
     return normalized.length > 0 ? normalized : null;
   }
 
+  /** Validates a product quantity input unit. */
   private parseQtyUnit(
     value: unknown,
     field: string,
@@ -1030,6 +1078,7 @@ export class TemplateService {
     return value as ProductQuantityInputUnit;
   }
 
+  /** Infers the API input unit that matches a product's normalized unit. */
   private getDefaultInputUnit(product: Product): ProductQuantityInputUnit {
     const quantityUnit = product.quantityUnit;
     if (
@@ -1047,14 +1096,7 @@ export class TemplateService {
     return ProductQuantityInputUnit.UNIT;
   }
 
-  private computeQtyNormalized(
-    product: Product,
-    qty: number,
-    qtyUnit: ProductQuantityInputUnit,
-  ): number {
-    return computeProductQtyNormalized(product, qty, qtyUnit);
-  }
-
+  /** Uses the persisted normalized quantity or derives it for legacy item rows. */
   private resolveStoredQtyNormalized(item: TemplateItem): number {
     if (item.qtyNormalized != null) {
       return item.qtyNormalized;
@@ -1063,12 +1105,13 @@ export class TemplateService {
     if (item.product) {
       const fallbackUnit =
         item.qtyUnit ?? this.getDefaultInputUnit(item.product);
-      return this.computeQtyNormalized(item.product, item.qty, fallbackUnit);
+      return computeQtyNormalized(item.product, item.qty, fallbackUnit);
     }
 
     return item.qty;
   }
 
+  /** Parses a supported template item type, defaulting legacy omissions to product. */
   private parseItemType(
     value: unknown,
     field: string,
@@ -1086,6 +1129,7 @@ export class TemplateService {
     return value;
   }
 
+  /** Selects the human-readable name for any supported template item type. */
   private resolveTemplateItemDisplayName(item: TemplateItem): string {
     return (
       item.product?.name ??
@@ -1095,23 +1139,36 @@ export class TemplateService {
     );
   }
 
+  /** Aggregates nutrition values across resolved product requirements. */
   private computeRequirementsNutritionValue(
-    requirements: Map<number, { product: Product; qtyNormalized: number }>,
+    requirements: Map<number, ResolvedProductRequirement>,
   ): NutritionTotals {
     const totals: NutritionTotals = {};
-    requirements.forEach(({ product, qtyNormalized }) => {
-      const nutritionValue = this.computeItemNutritionValue(
-        product,
-        qtyNormalized,
-      );
-      Object.entries(nutritionValue).forEach(([key, value]) => {
-        totals[key] = (totals[key] ?? 0) + value;
-      });
-    });
+    requirements.forEach(
+      /** Adds the nutrition contribution from one resolved product requirement. */
+      ({ product, qtyNormalized }) => {
+        const nutritionValue =
+          this.nutritionAccumulator.computeItemNutritionValue(
+            product.nutritionValues,
+            qtyNormalized,
+          );
+        Object.entries(nutritionValue).forEach(
+          /** Adds one nutrition key's value to the running total. */
+          ([key, value]) => {
+            totals[key] = (totals[key] ?? 0) + value;
+          },
+        );
+      },
+    );
 
-    return this.roundNutritionTotals(totals);
+    for (const key of Object.keys(totals)) {
+      totals[key] = this.roundNumber(totals[key]);
+    }
+
+    return totals;
   }
 
+  /** Parses and canonicalizes an optional preferred time to HH:mm:ss. */
   private parsePreferredTime(value: unknown): string {
     let preferredTime: string;
     if (value == null) {
@@ -1131,229 +1188,7 @@ export class TemplateService {
     return `${match[1]}:${match[2]}:${match[3] ?? '00'}`;
   }
 
-  private resolveStoredSlotKey(
-    item: Pick<TemplateItem, 'slot' | 'slotKey'>,
-  ): string | null {
-    const resolved = item.slot?.key ?? item.slotKey ?? null;
-    return resolved?.trim().length ? resolved.trim() : null;
-  }
-
-  private buildSlotDescriptor(slot: Slot): SlotDescriptor {
-    return {
-      slotId: slot.id,
-      slotKey: slot.key,
-      title: slot.title,
-      sortOrder: slot.sortOrder,
-      startTime: slot.startTime ?? null,
-      endTime: slot.endTime ?? null,
-      nutritionValue: this.asNullableNutritionTotals(
-        this.extractNutritionTotals(slot.nutritionValues),
-      ),
-    };
-  }
-
-  private computeItemNutritionValue(
-    product: Product,
-    qty: number,
-  ): NutritionTotals {
-    const values = product.nutritionValues ?? [];
-    const totals: NutritionTotals = {};
-
-    values.forEach((nv) => {
-      const key = this.toNutritionResponseKey(nv.nutritionKey);
-      if (!key) {
-        return;
-      }
-
-      const amount = this.computeScaledAmount(nv, qty);
-      const normalized = this.normalizeNutritionAmount(
-        amount,
-        nv.unit,
-        nv.nutritionKey,
-      );
-      if (normalized === null) {
-        return;
-      }
-
-      totals[key] = (totals[key] ?? 0) + normalized;
-    });
-
-    return this.roundNutritionTotals(totals);
-  }
-
-  private extractNutritionTotals(
-    values: NutritionValue[] | null | undefined,
-  ): NutritionTotals {
-    const totals: NutritionTotals = {};
-
-    (values ?? []).forEach((nv) => {
-      const key = this.toNutritionResponseKey(nv.nutritionKey);
-      if (!key) {
-        return;
-      }
-
-      const normalized = this.normalizeNutritionAmount(
-        nv.amount,
-        nv.unit,
-        nv.nutritionKey,
-      );
-      if (normalized === null) {
-        return;
-      }
-
-      totals[key] = (totals[key] ?? 0) + normalized;
-    });
-
-    return this.roundNutritionTotals(totals);
-  }
-
-  private aggregateNutrition(
-    items: Array<{ nutritionValue: NutritionTotals }>,
-    seedKeys: string[] = [],
-  ): { totals: NutritionTotalsOrStatus; incompleteNutritionKeys: string[] } {
-    const keySet = new Set<string>(seedKeys);
-    items.forEach((item) => {
-      Object.keys(item.nutritionValue).forEach((key) => keySet.add(key));
-    });
-
-    const orderedKeys = this.sortNutritionResponseKeys(keySet);
-    const totals: NutritionTotalsOrStatus = {};
-    const incompleteNutritionKeys: string[] = [];
-
-    if (items.length === 0) {
-      orderedKeys.forEach((key) => {
-        totals[key] = 0;
-      });
-      return { totals, incompleteNutritionKeys };
-    }
-
-    orderedKeys.forEach((key) => {
-      let presentCount = 0;
-      let sum = 0;
-
-      items.forEach((item) => {
-        const value = item.nutritionValue[key];
-        if (typeof value === 'number') {
-          presentCount += 1;
-          sum += value;
-        }
-      });
-
-      if (presentCount === items.length) {
-        totals[key] = this.roundNumber(sum);
-        return;
-      }
-
-      totals[key] = INCOMPLETE_NUTRITION_VALUE;
-      incompleteNutritionKeys.push(key);
-    });
-
-    return {
-      totals,
-      incompleteNutritionKeys,
-    };
-  }
-
-  private computeDeltaToTargets(
-    totals: NutritionTotalsOrStatus,
-    targets: NutritionTotals | null,
-  ): NutritionTotalsOrStatus | null {
-    if (!targets) {
-      return null;
-    }
-
-    const deltas: NutritionTotalsOrStatus = {};
-    const orderedTargetKeys = this.sortNutritionResponseKeys(
-      Object.keys(targets),
-    );
-
-    orderedTargetKeys.forEach((key) => {
-      const current = totals[key];
-      if (typeof current !== 'number') {
-        deltas[key] = INCOMPLETE_NUTRITION_VALUE;
-        return;
-      }
-
-      deltas[key] = this.roundNumber(current - targets[key]);
-    });
-
-    return deltas;
-  }
-
-  private toNutritionResponseKey(
-    nutritionKey: NutritionKey | null | undefined,
-  ): string | null {
-    if (!nutritionKey) {
-      return null;
-    }
-
-    return (
-      NUTRITION_KEY_TO_RESPONSE_KEY[nutritionKey] ??
-      this.toLowerCamelCase(nutritionKey)
-    );
-  }
-
-  private toLowerCamelCase(value: string): string {
-    return value
-      .toLowerCase()
-      .replace(/_([a-z0-9])/g, (_, character: string) =>
-        character.toUpperCase(),
-      );
-  }
-
-  private normalizeNutritionAmount(
-    amount: number,
-    unit: NutritionUnit | null | undefined,
-    nutritionKey: NutritionKey | null | undefined,
-  ): number | null {
-    if (nutritionKey == null || unit == null) {
-      return null;
-    }
-
-    const factor = NUTRITION_CONVERSION_FACTORS[nutritionKey]?.[unit];
-    return factor == null ? null : amount * factor;
-  }
-
-  private sortNutritionResponseKeys(keys: Iterable<string>): string[] {
-    return Array.from(new Set(keys)).sort((a, b) => {
-      const aIndex = NUTRITION_RESPONSE_KEY_ORDER.indexOf(a);
-      const bIndex = NUTRITION_RESPONSE_KEY_ORDER.indexOf(b);
-      const normalizedAIndex = aIndex === -1 ? Number.MAX_SAFE_INTEGER : aIndex;
-      const normalizedBIndex = bIndex === -1 ? Number.MAX_SAFE_INTEGER : bIndex;
-
-      if (normalizedAIndex !== normalizedBIndex) {
-        return normalizedAIndex - normalizedBIndex;
-      }
-
-      return a.localeCompare(b);
-    });
-  }
-
-  private asNullableNutritionTotals(
-    totals: NutritionTotals,
-  ): NutritionTotals | null {
-    return Object.keys(totals).length === 0 ? null : totals;
-  }
-
-  private computeScaledAmount(nv: NutritionValue, qty: number): number {
-    const divisor = this.getReferenceDivisor(nv.reference);
-    return (nv.amount * qty) / divisor;
-  }
-
-  private getReferenceDivisor(reference: NutritionReference): number {
-    return NUTRITION_REFERENCE_DIVISORS[reference];
-  }
-
-  private roundNutritionTotals(totals: NutritionTotals): NutritionTotals {
-    return Object.entries(totals).reduce<NutritionTotals>(
-      (acc, [key, value]) => {
-        acc[key] = this.roundNumber(value);
-        return acc;
-      },
-      {},
-    );
-  }
-
+  /** Rounds a numeric response value to two decimal places. */
   private roundNumber(value: number): number {
     return Math.round(value * 100) / 100;
   }

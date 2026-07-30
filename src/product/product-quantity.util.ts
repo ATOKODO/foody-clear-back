@@ -2,6 +2,13 @@ import { BadRequestException } from '@nestjs/common';
 import { Product } from './entities/product.entity';
 import { PortionUnit } from './enums/portion-unit.enum';
 import { ProductQuantityInputUnit } from './enums/product-quantity-input-unit.enum';
+import { convertToNormalizedQuantity } from 'src/shared/kernel/quantity-conversion';
+export {
+  clampNormalizedQuantity as clampNearZero,
+  hasEnoughNormalizedQuantity as hasEnoughStock,
+  isNormalizedQuantityNearZero as isNearZero,
+  NORMALIZED_QUANTITY_EPSILON as STOCK_EPSILON,
+} from 'src/shared/kernel/quantity-conversion';
 
 type ProductQuantityContext = Pick<
   Product,
@@ -12,17 +19,6 @@ type ProductQuantityContext = Pick<
   | 'portionQuantityNormalized'
 >;
 
-const MASS_TO_G_FACTOR: Partial<Record<ProductQuantityInputUnit, number>> = {
-  [ProductQuantityInputUnit.MG]: 0.001,
-  [ProductQuantityInputUnit.G]: 1,
-  [ProductQuantityInputUnit.KG]: 1000,
-};
-
-const VOLUME_TO_ML_FACTOR: Partial<Record<ProductQuantityInputUnit, number>> = {
-  [ProductQuantityInputUnit.ML]: 1,
-  [ProductQuantityInputUnit.L]: 1000,
-};
-
 const PORTION_UNITS = new Set<ProductQuantityInputUnit>([
   ProductQuantityInputUnit.SLICE,
   ProductQuantityInputUnit.PIECE,
@@ -31,8 +27,7 @@ const PORTION_UNITS = new Set<ProductQuantityInputUnit>([
   ProductQuantityInputUnit.SERVING,
 ]);
 
-export const STOCK_EPSILON = 1e-6;
-
+/** Converts an input quantity to the product's normalized stock unit. */
 export function computeQtyNormalized(
   product: ProductQuantityContext,
   qty: number,
@@ -42,14 +37,9 @@ export function computeQtyNormalized(
     throw new BadRequestException('qty must be greater than 0');
   }
 
-  const massFactor = MASS_TO_G_FACTOR[qtyUnit];
-  if (massFactor != null) {
-    return qty * massFactor;
-  }
-
-  const volumeFactor = VOLUME_TO_ML_FACTOR[qtyUnit];
-  if (volumeFactor != null) {
-    return qty * volumeFactor;
+  const normalizedQuantity = convertToNormalizedQuantity(qty, qtyUnit);
+  if (normalizedQuantity != null) {
+    return normalizedQuantity;
   }
 
   if (
@@ -94,6 +84,7 @@ export function computeQtyNormalized(
   throw new BadRequestException(`Unsupported qtyUnit: ${qtyUnit}`);
 }
 
+/** Converts a normalized stock quantity to the product's package count. */
 export function toProductUnits(
   product: Pick<Product, 'id' | 'quantityNormalized'>,
   qtyNormalized: number,
@@ -109,22 +100,4 @@ export function toProductUnits(
   }
 
   return qtyNormalized / product.quantityNormalized;
-}
-
-export function clampNearZero(value: number, epsilon = STOCK_EPSILON): number {
-  return Math.abs(value) <= epsilon ? 0 : value;
-}
-
-export function hasEnoughStock(
-  availableQtyNormalized: number,
-  requestedQtyNormalized: number,
-  epsilon = STOCK_EPSILON,
-): boolean {
-  return (
-    clampNearZero(availableQtyNormalized - requestedQtyNormalized, epsilon) >= 0
-  );
-}
-
-export function isNearZero(value: number, epsilon = STOCK_EPSILON): boolean {
-  return Math.abs(value) <= epsilon;
 }

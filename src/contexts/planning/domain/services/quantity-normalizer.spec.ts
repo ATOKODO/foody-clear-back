@@ -137,8 +137,5 @@ describe('QuantityNormalizer', () => {
     expect(() =>
       QuantityNormalizer.toProductUnits({ id: 1, quantityNormalized: null }, 1),
     ).toThrow();
-    expect(QuantityNormalizer.clampNearZero(2)).toBe(2);
-    expect(QuantityNormalizer.hasEnoughStock(10, 10)).toBe(true);
-    expect(QuantityNormalizer.isNearZero(1)).toBe(false);
   });
 });
