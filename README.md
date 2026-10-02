@@ -6,13 +6,19 @@ This repository contains **the NestJS backend API** for Foody Clear. It owns the
 
 > The project is currently in **alpha** (`1.0.0-alpha.1`): it is under active development, and breaking changes may still occur.
 
+## Documentation
+
+The frontend repository contains the navigable [English documentation](https://github.com/ATOKODO/foody-clear-front/tree/main/docs), including installation, user guides, HTTP API reference, configuration, Docker/HTTPS deployment, backups and troubleshooting.
+
+From a sibling `foody-clear-front` checkout, run `npm run docs:install` and `npm run docs:dev`, then open **http://localhost:5173**. The documentation site runs independently of the backend and database.
+
 ## Features
 
 - **Food catalog**: products, barcodes, prices, units, portions, categories, generic products, tags, and nutrition values.
 - **Open Food Facts lookup**: read-only barcode lookup, normalized product information and nutrition, bounded cache, request deduplication, timeouts and upstream rate-limit handling.
 - **Inventory management**: multiple inventories, normalized quantities, stock reconciliation, and purchase-event tracking.
 - **Shopping lists**: reusable templates, item check-off, list generation, and conversion of purchased items into inventory.
-- **Meal prep**: reusable dishes and meals, stock availability calculations, and generation of missing shopping items.
+- **Meal prep**: reusable dishes and meals, stock availability calculations, and recipe shopping-list generation.
 - **Planning**: time slots, day sets, templates, food cycles, and dated cycle assignments.
 - **Daily tracking**: consumed products, bulk entries, external meals, manual templates, and conversion of planned items into actual entries.
 - **Nutrition calculations**: accumulated nutrition values, daily targets, quantity normalization, and time-slot resolution.
