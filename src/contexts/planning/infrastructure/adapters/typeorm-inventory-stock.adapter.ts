@@ -11,6 +11,7 @@ import {
   BestInventoryStockMovement,
   InventoryDescriptor,
   InventoryStockMovement,
+  InventoryStockAllocation,
   InventoryStockPort,
   ProductStockAvailability,
 } from '../../application/ports/inventory-stock.port';
@@ -115,11 +116,11 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
     await this.consumeLockedInventoryProduct(context, row, movement);
   }
 
-  /** Consumes stock from the preferred or best-stocked eligible inventory. */
+  /** Consumes selected stocks under row locks and records every allocation. */
   async consumeBest(
     context: TransactionContext,
     movement: BestInventoryStockMovement,
-  ): Promise<number> {
+  ): Promise<InventoryStockAllocation[]> {
     const inventoryIds = Array.from(
       new Set(
         movement.inventoryIds.filter(
@@ -143,71 +144,42 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       .andWhere('inventoryProduct.inventoryId IN (:...inventoryIds)', {
         inventoryIds,
       })
+      .orderBy('inventoryProduct.inventoryId', 'ASC')
       .getMany();
 
-    const rowByInventoryId = new Map(
-      rows.map((row) => [row.inventoryId, row] as const),
+    const totalAvailable = rows.reduce(
+      (sum, row) => sum + row.qtyOnHandNormalized,
+      0,
     );
-    const preferredInventoryId =
-      typeof movement.preferredInventoryId === 'number' &&
-      inventoryIds.includes(movement.preferredInventoryId)
-        ? movement.preferredInventoryId
-        : null;
-
-    if (preferredInventoryId !== null) {
-      const preferredRow = rowByInventoryId.get(preferredInventoryId) ?? null;
-      if (
-        preferredRow &&
-        hasEnoughNormalizedQuantity(
-          preferredRow.qtyOnHandNormalized,
-          movement.qtyNormalized,
-        )
-      ) {
-        await this.consumeLockedInventoryProduct(context, preferredRow, {
-          inventoryId: preferredInventoryId,
-          productId: movement.productId,
-          productQuantityNormalized: movement.productQuantityNormalized,
-          qtyNormalized: movement.qtyNormalized,
-        });
-        return preferredInventoryId;
-      }
-    }
-
-    const eligibleRow = rows.reduce<InventoryProduct | null>((best, row) => {
-      if (
-        !hasEnoughNormalizedQuantity(
-          row.qtyOnHandNormalized,
-          movement.qtyNormalized,
-        )
-      ) {
-        return best;
-      }
-
-      if (
-        !best ||
-        row.qtyOnHandNormalized > best.qtyOnHandNormalized ||
-        (row.qtyOnHandNormalized === best.qtyOnHandNormalized &&
-          row.inventoryId < best.inventoryId)
-      ) {
-        return row;
-      }
-
-      return best;
-    }, null);
-
-    if (!eligibleRow) {
+    if (!hasEnoughNormalizedQuantity(totalAvailable, movement.qtyNormalized)) {
       throw new BadRequestException(
         `Not enough stock in selected inventories for product #${movement.productId}`,
       );
     }
 
-    await this.consumeLockedInventoryProduct(context, eligibleRow, {
-      inventoryId: eligibleRow.inventoryId,
-      productId: movement.productId,
-      productQuantityNormalized: movement.productQuantityNormalized,
-      qtyNormalized: movement.qtyNormalized,
+    const orderedRows = [...rows].sort((left, right) => {
+      if (left.inventoryId === movement.preferredInventoryId) return -1;
+      if (right.inventoryId === movement.preferredInventoryId) return 1;
+      return (
+        right.qtyOnHandNormalized - left.qtyOnHandNormalized ||
+        left.inventoryId - right.inventoryId
+      );
     });
-    return eligibleRow.inventoryId;
+    const allocations: InventoryStockAllocation[] = [];
+    let remaining = movement.qtyNormalized;
+    for (const row of orderedRows) {
+      if (remaining <= 1e-6) break;
+      const qtyNormalized = Math.min(row.qtyOnHandNormalized, remaining);
+      if (qtyNormalized <= 0) continue;
+      await this.consumeLockedInventoryProduct(context, row, {
+        ...movement,
+        inventoryId: row.inventoryId,
+        qtyNormalized,
+      });
+      allocations.push({ inventoryId: row.inventoryId, qtyNormalized });
+      remaining = clampNormalizedQuantity(remaining - qtyNormalized);
+    }
+    return allocations;
   }
 
   /** Restores stock to one inventory under a row lock. */
@@ -219,7 +191,32 @@ export class TypeOrmInventoryStockAdapter implements InventoryStockPort {
       return;
     }
 
-    const row = await this.getLockedInventoryProduct(context, movement);
+    let row: InventoryProduct;
+    try {
+      row = await this.getLockedInventoryProduct(context, movement);
+    } catch (error) {
+      if (!(error instanceof NotFoundException)) throw error;
+      const manager = asTypeOrmEntityManager(context);
+      const inventory = await manager.getRepository(Inventory).findOne({
+        where: { id: movement.inventoryId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      // Deleted inventories cannot receive stock; other sources are still restored.
+      if (!inventory) return;
+      await manager
+        .getRepository(InventoryProduct)
+        .createQueryBuilder()
+        .insert()
+        .values({
+          inventoryId: movement.inventoryId,
+          productId: movement.productId,
+          qtyOnHandNormalized: 0,
+          qtyOnHandInUnits: 0,
+        })
+        .orIgnore()
+        .execute();
+      row = await this.getLockedInventoryProduct(context, movement);
+    }
     row.qtyOnHandNormalized = clampNormalizedQuantity(
       row.qtyOnHandNormalized + movement.qtyNormalized,
     );

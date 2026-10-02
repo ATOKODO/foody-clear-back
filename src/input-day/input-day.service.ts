@@ -299,7 +299,10 @@ export class InputDayService implements InputDayCommandsPort {
           const slotInput = {
             productId: product.id,
             inventoryIds,
-            qty: this.toProductUnits(product, qtyNormalized),
+            qty:
+              qtyUnit === ProductQuantityInputUnit.UNIT
+                ? this.toProductUnits(product, qtyNormalized)
+                : qtyNormalized,
             qtyUnit,
             ...(resolvedSlot?.id ? { slotId: resolvedSlot.id } : {}),
             ...(resolvedSlotKey ? { slotKey: resolvedSlotKey } : {}),
@@ -420,7 +423,11 @@ export class InputDayService implements InputDayCommandsPort {
         } else if (currentInventoryId === null) {
           nextInventoryIds = [];
         } else {
-          nextInventoryIds = [currentInventoryId];
+          nextInventoryIds = item.inventoryAllocations?.length
+            ? item.inventoryAllocations.map(
+                (allocation) => allocation.inventoryId,
+              )
+            : [currentInventoryId];
         }
 
         if (!nextInventoryIds.length) {
@@ -445,16 +452,9 @@ export class InputDayService implements InputDayCommandsPort {
           nextQty,
           nextQtyUnit,
         );
-        if (currentInventoryId) {
-          await this.inventoryStockPort.restore(typeOrmContext, {
-            inventoryId: currentInventoryId,
-            productId: item.product.id,
-            productQuantityNormalized: item.product.quantityNormalized ?? null,
-            qtyNormalized: this.resolveStoredQtyNormalized(item),
-          });
-        }
+        await this.restoreItemStock(typeOrmContext, item);
 
-        const nextInventoryId = await this.inventoryStockPort.consumeBest(
+        const nextAllocations = await this.inventoryStockPort.consumeBest(
           typeOrmContext,
           {
             inventoryIds: nextInventoryIds,
@@ -468,6 +468,7 @@ export class InputDayService implements InputDayCommandsPort {
             qtyNormalized: nextQtyNormalized,
           },
         );
+        const nextInventoryId = nextAllocations[0]?.inventoryId;
         const nextInventory = inventoriesById.get(nextInventoryId) ?? null;
         if (!nextInventory) {
           throw new NotFoundException(
@@ -492,6 +493,7 @@ export class InputDayService implements InputDayCommandsPort {
         item.product = { id: nextProduct.id } as Product;
         item.inventory = nextInventory;
         item.inventoryId = nextInventoryId;
+        item.inventoryAllocations = nextAllocations;
         item.qty = nextQty;
         item.qtyUnit = nextQtyUnit;
         item.qtyNormalized = nextQtyNormalized;
@@ -529,16 +531,7 @@ export class InputDayService implements InputDayCommandsPort {
           : [item];
 
         for (const currentItem of itemsToRemove) {
-          if (currentItem.inventoryId) {
-            const qtyNormalized = this.resolveStoredQtyNormalized(currentItem);
-            await this.inventoryStockPort.restore(transactionContext, {
-              inventoryId: currentItem.inventoryId,
-              productId: currentItem.product.id,
-              productQuantityNormalized:
-                currentItem.product.quantityNormalized ?? null,
-              qtyNormalized,
-            });
-          }
+          await this.restoreItemStock(transactionContext, currentItem);
         }
 
         await manager.getRepository(InputDayItem).remove(itemsToRemove);
@@ -807,7 +800,10 @@ export class InputDayService implements InputDayCommandsPort {
 
   /** Checks whether an object defines a field, including undefined values. */
   private hasOwn(value: object, field: string): boolean {
-    return Object.hasOwn(value, field);
+    return (
+      Object.hasOwn(value, field) &&
+      (value as Record<string, unknown>)[field] !== undefined
+    );
   }
 
   /** Parses an optional positive identifier, returning null for blank input. */
@@ -1159,7 +1155,7 @@ export class InputDayService implements InputDayCommandsPort {
       : this.getDefaultInputUnit(product.quantityUnit);
     const qtyNormalized = this.computeQtyNormalized(product, qty, qtyUnit);
     const typeOrmContext = this.toTransactionContext(manager);
-    const inventoryId = await this.inventoryStockPort.consumeBest(
+    const inventoryAllocations = await this.inventoryStockPort.consumeBest(
       typeOrmContext,
       {
         inventoryIds,
@@ -1168,6 +1164,7 @@ export class InputDayService implements InputDayCommandsPort {
         qtyNormalized,
       },
     );
+    const inventoryId = inventoryAllocations[0]?.inventoryId;
     const inventory = inventoriesById.get(inventoryId) ?? null;
     if (!inventory) {
       throw new NotFoundException(`Inventory with id ${inventoryId} not found`);
@@ -1194,6 +1191,7 @@ export class InputDayService implements InputDayCommandsPort {
       product: { id: product.id } as Product,
       inventory,
       inventoryId: inventory.id,
+      inventoryAllocations,
       qty,
       qtyUnit,
       qtyNormalized,
@@ -1205,6 +1203,34 @@ export class InputDayService implements InputDayCommandsPort {
     });
     const savedItem = await manager.getRepository(InputDayItem).save(item);
     return this.findItemOrFail(savedItem.id, manager);
+  }
+
+  /** Restores the exact sources of a split consumption, including legacy single-source items. */
+  private async restoreItemStock(
+    context: TransactionContext,
+    item: InputDayItem,
+  ): Promise<void> {
+    const legacyInventoryId = item.inventoryId ?? item.inventory?.id ?? null;
+    const allocations = item.inventoryAllocations?.length
+      ? item.inventoryAllocations
+      : legacyInventoryId === null
+        ? []
+        : [
+            {
+              inventoryId: legacyInventoryId,
+              qtyNormalized: this.resolveStoredQtyNormalized(item),
+            },
+          ];
+    for (const allocation of [...allocations].sort(
+      (left, right) => left.inventoryId - right.inventoryId,
+    )) {
+      await this.inventoryStockPort.restore(context, {
+        inventoryId: allocation.inventoryId,
+        productId: item.product.id,
+        productQuantityNormalized: item.product.quantityNormalized ?? null,
+        qtyNormalized: allocation.qtyNormalized,
+      });
+    }
   }
 
   /** Selects the default user-facing input unit for a product quantity unit. */
@@ -1485,7 +1511,10 @@ export class InputDayService implements InputDayCommandsPort {
       return existing;
     }
 
-    const created = repo.create({ dateLocal });
-    return repo.save(created);
+    await repo.upsert({ dateLocal }, ['dateLocal']);
+    return repo.findOneOrFail({
+      where: { dateLocal },
+      loadEagerRelations: false,
+    });
   }
 }

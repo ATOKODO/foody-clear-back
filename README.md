@@ -9,6 +9,7 @@ This repository contains **the NestJS backend API** for Foody Clear. It owns the
 ## Features
 
 - **Food catalog**: products, barcodes, prices, units, portions, categories, generic products, tags, and nutrition values.
+- **Open Food Facts lookup**: read-only barcode lookup, normalized product information and nutrition, bounded cache, request deduplication, timeouts and upstream rate-limit handling.
 - **Inventory management**: multiple inventories, normalized quantities, stock reconciliation, and purchase-event tracking.
 - **Shopping lists**: reusable templates, item check-off, list generation, and conversion of purchased items into inventory.
 - **Meal prep**: reusable dishes and meals, stock availability calculations, and generation of missing shopping items.
@@ -23,8 +24,7 @@ This repository contains **the NestJS backend API** for Foody Clear. It owns the
 The next product capabilities planned across Foody Clear include:
 
 - **Multiple profiles**, with isolated food data, goals, planning, and history for each profile.
-- **Barcode-based product lookup**, using the Open Food Facts API to retrieve product information and accelerate catalog entry.
-- **Offline PWA support** on the frontend, with the local backend remaining the primary source of persisted data when the application is connected.
+- **Offline data synchronization**, beyond the frontend's existing PWA application shell, with this backend remaining the source of persisted data.
 
 For now, Foody Clear is intended to remain a **locally hosted application**. Cloud services, remote accounts, and authentication are not part of the current scope. The separate frontend/backend architecture is maintained to preserve clear responsibilities, business boundaries, and data flows, even though both applications are designed to run locally.
 
@@ -140,6 +140,27 @@ npm run sonar              # Generate coverage and run SonarScanner
 npm run migration:run      # Apply pending TypeORM migrations
 npm run migration:revert   # Revert the latest TypeORM migration
 ```
+
+## Open Food Facts product lookup
+
+`GET /open-food-facts/products/:barcode` reads a product using the [Open Food Facts tutorial's API v2](https://openfoodfacts.github.io/openfoodfacts-server/api/tutorial-off-api/) (`GET /api/v2/product/{barcode}.json?fields=…&lc=fr`). The production host is `world.openfoodfacts.org`. No account is required for reads and no write operation is exposed. This endpoint does not save or alter the local catalog.
+
+The barcode must contain 8, 12, 13 or 14 digits, including leading zeros. The response contains `barcode`, `name`, `brands`, `quantity`, `quantityPerUnit`, `quantityUnit`, `ingredients`, `allergens`, `nutriScore`, `imageUrl`, `sourceUrl`, and `nutritionValues`. Missing fields remain null or empty. Package quantities use OFF's normalized g/ml fields; nutrition uses standardized `_100g` fields, not the contributor's units or per-serving values. Liquids measured in ml use `PER_100ML`.
+
+Reads use an identifying User-Agent, an eight-second timeout, a ten-minute in-memory cache capped at 200 products (including not-found responses), and concurrent-request deduplication. At most 15 uncached upstream reads per minute are sent by each backend instance. Errors return 400 (invalid code), 404 (missing product), 429 (rate limit), 502 (invalid upstream response), 503 (unavailable upstream), or 504 (timeout). Failures other than missing products are not cached. Multiple backend instances behind one external IP must share an upstream limiter if deployed that way.
+
+Optional environment configuration:
+
+```dotenv
+# Set a real contact for your installation; the fallback identifies the project's GitHub repository.
+OPEN_FOOD_FACTS_USER_AGENT="FoodyClear/1.0.0-alpha.1 (your-contact@example.com)"
+# Use staging for development/smoke tests; defaults to production.
+OPEN_FOOD_FACTS_ENV=staging
+```
+
+The staging host `world.openfoodfacts.net` uses the documented `off:off` basic authentication automatically. Unit and HTTP tests mock external requests. API v2 remains supported for compatibility; the [current API introduction](https://openfoodfacts.github.io/openfoodfacts-server/api/) recommends v3 for future integrations. The adapter is isolated in `src/open-food-facts` for migration.
+
+Data attribution is displayed in the frontend and copied into imported product notes. Open Food Facts database data is available under [ODbL](https://opendatacommons.org/licenses/odbl/1-0/); product images use [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/). See the [mobile deployment guide](../foody-clear-front/deploy/mobile/README.md) for the HTTPS setup required by installation and camera access.
 
 ## Forks and Contributions
 

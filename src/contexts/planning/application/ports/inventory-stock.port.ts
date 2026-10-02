@@ -30,6 +30,11 @@ export type BestInventoryStockMovement = {
   qtyNormalized: number;
 };
 
+export type InventoryStockAllocation = {
+  inventoryId: number;
+  qtyNormalized: number;
+};
+
 export interface InventoryStockPort {
   listInventories(): Promise<InventoryDescriptor[]>;
   getAvailability(productIds: number[]): Promise<ProductStockAvailability[]>;
@@ -40,7 +45,7 @@ export interface InventoryStockPort {
   consumeBest(
     context: TransactionContext,
     movement: BestInventoryStockMovement,
-  ): Promise<number>;
+  ): Promise<InventoryStockAllocation[]>;
   restore(
     context: TransactionContext,
     movement: InventoryStockMovement,

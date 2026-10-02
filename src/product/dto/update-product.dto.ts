@@ -73,4 +73,10 @@ export class UpdateProductDto extends PartialType(CreateProductDto) {
   @ValidateNested({ each: true })
   @Type(() => UpdateProductNutritionValueDto)
   nutritionValuesUpdated?: UpdateProductNutritionValueDto[];
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  nutritionValueIdsToRemove?: number[];
 }

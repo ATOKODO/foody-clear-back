@@ -44,6 +44,7 @@ describe('ProductService', () => {
     nutritionRepo = {
       create: jest.fn((value) => value),
       save: jest.fn(),
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
     };
     priceVersionRepo = {
       create: jest.fn((value) => value),
@@ -107,6 +108,55 @@ describe('ProductService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  it('persists removal of all product nutrition values even with no updates', async () => {
+    const existing = {
+      id: 12,
+      quantityPerUnit: 100,
+      quantityUnit: QuantityUnit.G,
+      quantityNormalized: 100,
+      nutritionValues: [{ id: 5 }, { id: 6 }],
+    } as Product;
+    productRepo.findOne.mockResolvedValue(existing);
+    await service.update(12, {
+      nutritionValuesUpdated: [],
+      nutritionValueIdsToRemove: [5, 6],
+    });
+    expect(nutritionRepo.delete).toHaveBeenCalledWith(
+      expect.objectContaining({ product: { id: 12 } }),
+    );
+    expect(existing.nutritionValues).toEqual([]);
+    expect(productRepo.save).toHaveBeenCalledWith(existing);
+    expect(existing).not.toHaveProperty('nutritionValueIdsToRemove');
+  });
+
+  it('rejects unowned nutrition removals and contradictory commands before writing values', async () => {
+    const existing = {
+      id: 12,
+      quantityNormalized: 100,
+      nutritionValues: [
+        {
+          id: 5,
+          nutritionKey: NutritionKey.PROTEIN,
+          amount: 10,
+          unit: NutritionUnit.G,
+        },
+      ],
+    } as Product;
+    productRepo.findOne.mockResolvedValue(existing);
+    await expect(
+      service.update(12, { nutritionValueIdsToRemove: [5, 999] }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.update(12, {
+        nutritionValueIdsToRemove: [5],
+        nutritionValuesUpdated: [{ id: 5, amount: 12 }],
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(nutritionRepo.delete).not.toHaveBeenCalled();
+    expect(nutritionRepo.save).not.toHaveBeenCalled();
+    expect(productRepo.save).not.toHaveBeenCalled();
   });
 
   describe('create()', () => {

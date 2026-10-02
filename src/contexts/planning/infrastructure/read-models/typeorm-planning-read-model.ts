@@ -43,6 +43,7 @@ type InputDayItemSummary = {
   productId: number;
   productName: string;
   inventoryId: number | null;
+  inventoryAllocations?: { inventoryId: number; qtyNormalized: number }[];
   slotId: number | null;
   slotKey: string | null;
   qty: number;
@@ -102,6 +103,11 @@ type InputDayTemplateItemSummary = {
     inventoryName: string;
     qtyAvailableNormalized: number;
     enoughStock: boolean;
+    productStocks?: {
+      productId: number;
+      requestedQtyNormalized: number;
+      qtyAvailableNormalized: number;
+    }[];
   }>;
   nutritionValue: NutritionTotals;
   resolvedProducts: Array<{
@@ -565,6 +571,7 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
         productId: item.product.id,
         productName: item.product.name,
         inventoryId: item.inventoryId ?? item.inventory?.id ?? null,
+        inventoryAllocations: item.inventoryAllocations ?? undefined,
         slotId: item.slot?.id ?? null,
         slotKey: resolvedSlotKey,
         qty: item.qty,
@@ -981,6 +988,19 @@ export class TypeOrmPlanningReadModel implements PlanningReadModelPort {
       },
       stockByInventory: context.inventories.map((inventory) => ({
         ...inventory,
+        productStocks: Array.from(requirements.entries()).map(
+          ([productId, requirement]) => ({
+            productId,
+            requestedQtyNormalized: this.roundNumber(requirement.qtyNormalized),
+            qtyAvailableNormalized: this.roundNumber(
+              context.availabilityByProductId
+                .get(productId)
+                ?.stockByInventory.find(
+                  (stock) => stock.inventoryId === inventory.inventoryId,
+                )?.qtyAvailableNormalized ?? 0,
+            ),
+          }),
+        ),
         qtyAvailableNormalized: this.roundNumber(
           inventoryTotals.get(inventory.inventoryId) ?? 0,
         ),

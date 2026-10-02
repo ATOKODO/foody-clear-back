@@ -221,6 +221,7 @@ export class ProductService {
         manager,
         product,
         updateProductDto.nutritionValuesUpdated,
+        updateProductDto.nutritionValueIdsToRemove,
       );
       await this.updateProductPrice(
         manager,
@@ -247,6 +248,7 @@ export class ProductService {
       clearCategory: _clearCategory,
       categoryId: _categoryId,
       nutritionValuesUpdated: _nutritionValuesUpdated,
+      nutritionValueIdsToRemove: _nutritionValueIdsToRemove,
       price: _price,
       priceUnit: _priceUnit,
       priceEffectiveFrom: _priceEffectiveFrom,
@@ -340,16 +342,31 @@ export class ProductService {
     manager: EntityManager,
     product: Product,
     nutritionValuesUpdated: UpdateProductDto['nutritionValuesUpdated'],
+    nutritionValueIdsToRemove: UpdateProductDto['nutritionValueIdsToRemove'],
   ): Promise<void> {
-    if (!nutritionValuesUpdated?.length) {
+    if (!nutritionValuesUpdated?.length && !nutritionValueIdsToRemove?.length) {
       return;
     }
 
-    const existing = product.nutritionValues ?? [];
+    let existing = product.nutritionValues ?? [];
     const byId = new Map(existing.map((nv) => [nv.id, nv]));
     const toPersist: NutritionValue[] = [];
+    const toRemove = new Set(nutritionValueIdsToRemove ?? []);
 
-    for (const incoming of nutritionValuesUpdated) {
+    for (const id of toRemove) {
+      if (!Number.isInteger(id) || id < 1 || !byId.has(id)) {
+        throw new BadRequestException(
+          `NutritionValue #${id} n'appartient pas au produit`,
+        );
+      }
+      if (nutritionValuesUpdated?.some((value) => value.id === id)) {
+        throw new BadRequestException(
+          `NutritionValue #${id} cannot be updated and removed together`,
+        );
+      }
+    }
+
+    for (const incoming of nutritionValuesUpdated ?? []) {
       const { id: nutritionValueId, ...rest } = incoming;
 
       if (nutritionValueId == null) {
@@ -378,6 +395,14 @@ export class ProductService {
 
     if (toPersist.length) {
       await manager.getRepository(NutritionValue).save(toPersist);
+    }
+
+    if (toRemove.size) {
+      await manager.getRepository(NutritionValue).delete({
+        id: In([...toRemove]),
+        product: { id: product.id },
+      });
+      existing = existing.filter((value) => !toRemove.has(value.id));
     }
 
     product.nutritionValues = existing;

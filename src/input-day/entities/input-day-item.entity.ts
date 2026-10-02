@@ -58,6 +58,9 @@ export class InputDayItem {
   @Column({ nullable: true })
   inventoryId: number | null;
 
+  @Column({ type: 'jsonb', nullable: true })
+  inventoryAllocations: { inventoryId: number; qtyNormalized: number }[] | null;
+
   @ManyToOne(() => Inventory, {
     nullable: true,
     eager: true,

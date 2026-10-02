@@ -93,6 +93,7 @@ describe('TypeOrmInventoryStockAdapter', () => {
     };
     const query = {
       setLock: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       getOne: jest.fn().mockResolvedValue(row),
@@ -133,6 +134,7 @@ describe('TypeOrmInventoryStockAdapter', () => {
     ];
     const query = {
       setLock: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       getMany: jest.fn().mockResolvedValue(rows),
@@ -156,7 +158,7 @@ describe('TypeOrmInventoryStockAdapter', () => {
       },
     );
 
-    expect(chosenInventoryId).toBe(2);
+    expect(chosenInventoryId).toEqual([{ inventoryId: 2, qtyNormalized: 100 }]);
     expect(rows[1].qtyOnHandNormalized).toBe(40);
     expect(save).toHaveBeenCalledWith(rows[1]);
   });
@@ -176,6 +178,7 @@ describe('TypeOrmInventoryStockAdapter', () => {
     ];
     const query = {
       setLock: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       getMany: jest.fn().mockResolvedValue(rows),
@@ -200,7 +203,7 @@ describe('TypeOrmInventoryStockAdapter', () => {
       },
     );
 
-    expect(chosenInventoryId).toBe(1);
+    expect(chosenInventoryId).toEqual([{ inventoryId: 1, qtyNormalized: 100 }]);
     expect(rows[0].qtyOnHandNormalized).toBe(20);
     expect(save).toHaveBeenCalledWith(rows[0]);
   });
@@ -208,6 +211,7 @@ describe('TypeOrmInventoryStockAdapter', () => {
   it('should fail when the stock row does not exist', async () => {
     const query = {
       setLock: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       getOne: jest.fn().mockResolvedValue(null),
@@ -246,6 +250,7 @@ describe('TypeOrmInventoryStockAdapter', () => {
     const row = { qtyOnHandNormalized: 10, qtyOnHandInUnits: 1 };
     const query = {
       setLock: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
       getOne: jest.fn().mockResolvedValue(row),

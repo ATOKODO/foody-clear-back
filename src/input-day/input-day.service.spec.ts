@@ -543,7 +543,9 @@ describe('InputDayService', () => {
         throw new Error(`Unexpected repository ${entity?.name}`);
       }),
     };
-    const consumeBest = jest.fn().mockResolvedValue(5);
+    const consumeBest = jest
+      .fn()
+      .mockResolvedValue([{ inventoryId: 5, qtyNormalized: 100 }]);
 
     service = createService({
       unitOfWork: {
@@ -660,7 +662,9 @@ describe('InputDayService', () => {
       }),
     };
     const restore = jest.fn().mockResolvedValue(undefined);
-    const consumeBest = jest.fn().mockResolvedValue(4);
+    const consumeBest = jest
+      .fn()
+      .mockResolvedValue([{ inventoryId: 4, qtyNormalized: 100 }]);
 
     service = createService({
       unitOfWork: {
@@ -874,7 +878,7 @@ describe('InputDayService', () => {
       expect.anything(),
       '2026-02-01',
       expect.anything(),
-      expect.objectContaining({ productId: 11, qty: 0.5 }),
+      expect.objectContaining({ productId: 11, qty: 100, qtyUnit: 'g' }),
       expect.anything(),
     );
 
@@ -1195,7 +1199,9 @@ describe('InputDayService', () => {
       inventoryId: 4,
       inventory: { id: 4, name: 'Main' },
     };
-    const consumeBest = jest.fn().mockResolvedValue(4);
+    const consumeBest = jest
+      .fn()
+      .mockResolvedValue([{ inventoryId: 4, qtyNormalized: 100 }]);
     const updateService = createService({
       unitOfWork: {
         execute: jest.fn(async (work: (context: unknown) => unknown) =>
@@ -1301,7 +1307,11 @@ describe('InputDayService', () => {
           work(new TypeOrmTransactionContext(manager as never)),
         ),
       },
-      inventoryStockPort: { consumeBest: jest.fn().mockResolvedValue(2) },
+      inventoryStockPort: {
+        consumeBest: jest
+          .fn()
+          .mockResolvedValue([{ inventoryId: 2, qtyNormalized: 100 }]),
+      },
     });
     jest
       .spyOn(itemService as any, 'getOrCreateInputDay')

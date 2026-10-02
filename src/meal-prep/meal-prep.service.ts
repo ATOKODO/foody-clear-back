@@ -513,6 +513,17 @@ export class MealPrepService {
         return {
           inventoryId: inventory.id,
           inventoryName: inventory.name,
+          productStocks: Array.from(requirements.entries()).map(
+            ([productId, requirement]) => ({
+              productId,
+              requestedQtyNormalized: this.roundNumber(
+                requirement.qtyNormalized,
+              ),
+              qtyAvailableNormalized: this.roundNumber(
+                stockByProductId.get(productId)?.get(inventory.id) ?? 0,
+              ),
+            }),
+          ),
           qtyAvailableNormalized: this.roundNumber(inventoryTotalAvailable),
           enoughStock: inventoryEnoughStock,
         };
