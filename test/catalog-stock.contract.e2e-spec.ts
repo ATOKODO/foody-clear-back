@@ -176,33 +176,52 @@ describe('Catalog and stock HTTP contracts with PostgreSQL', () => {
     }
   });
 
-  it('accepts the nutrition endpoint enums and rejects the obsolete DTO', async () => {
+  it('manages nutrition through products with the shared enums', async () => {
     const created = await product('Nutrition contract');
     const response = await request(app.getHttpServer())
-      .post('/nutrition-value')
+      .patch(`/product/${created.id}`)
       .send({
-        productId: created.id,
-        nutritionKey: 'FAT',
-        amount: 2,
-        unit: 'G',
-        reference: 'PER_100ML',
+        nutritionValuesCreated: [
+          {
+            nutritionKey: 'FAT',
+            amount: 2,
+            unit: 'G',
+            reference: 'PER_100ML',
+          },
+        ],
       })
-      .expect(201);
-    expect(response.body).toMatchObject({
-      nutritionKey: 'FAT',
-      unit: 'G',
-      reference: 'PER_100ML',
-    });
+      .expect(200);
+    expect(response.body.nutritionValues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          nutritionKey: 'FAT',
+          unit: 'G',
+          reference: 'PER_100ML',
+        }),
+      ]),
+    );
     await request(app.getHttpServer())
-      .post('/nutrition-value')
+      .patch(`/product/${created.id}`)
       .send({
-        productId: created.id,
-        label: 'Fat',
-        amount: 2,
-        unit: 'g',
-        per: 100,
+        nutritionValuesCreated: [
+          { label: 'Fat', amount: 2, unit: 'g', per: 100 },
+        ],
       })
       .expect(400);
+  });
+
+  it('does not expose standalone nutrition CRUD endpoints', async () => {
+    await request(app.getHttpServer()).get('/nutrition-value').expect(404);
+    await request(app.getHttpServer()).get('/nutrition-value/1').expect(404);
+    await request(app.getHttpServer())
+      .post('/nutrition-value')
+      .send({})
+      .expect(404);
+    await request(app.getHttpServer())
+      .patch('/nutrition-value/1')
+      .send({})
+      .expect(404);
+    await request(app.getHttpServer()).delete('/nutrition-value/1').expect(404);
   });
 
   it('consumes pooled stocks, preserves allocations on edit and restores exact quantities', async () => {

@@ -22,6 +22,7 @@ From a sibling `foody-clear-front` checkout, run `npm run docs:install` and `npm
 - **Planning**: time slots, day sets, templates, food cycles, and dated cycle assignments.
 - **Daily tracking**: consumed products, bulk entries, external meals, manual templates, and conversion of planned items into actual entries.
 - **Nutrition calculations**: accumulated nutrition values, daily targets, quantity normalization, and time-slot resolution.
+- **Nutrition ownership**: nutrition values are managed through products, cycles, day sets and slots. There is no standalone `/nutrition-value` CRUD endpoint; shared nutrition models and stored data remain in use.
 - **Statistics and reporting**: expense timelines, nutrition-goal tracking, purchase exclusions, price corrections, and product price history.
 - **Database lifecycle**: PostgreSQL persistence, TypeORM migrations, and optional schema initialization for an empty local database.
 

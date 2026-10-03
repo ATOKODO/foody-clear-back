@@ -1,5 +1,5 @@
 The PostgreSQL contract suite exercises the real HTTP DTOs, stock transactions,
-nutrition deletion and the inventory allocation migration. It creates a database
+nutrition deletion, removal of standalone nutrition CRUD endpoints and the inventory allocation migration. It creates a database
 named `foody_contract_<pid>` and drops only that database after the run.
 
 Start a local PostgreSQL server with a user permitted to create databases, then run:
