@@ -173,19 +173,20 @@ export class InventoryService {
   async addProducts(
     id: number,
     updateInventoryProductsDto: UpdateInventoryProductsDto,
+    transactionManager?: EntityManager,
   ): Promise<Inventory> {
-    return this.dataSource.transaction(
-      /** Applies stock and purchase-event changes atomically. */
-      async (manager) => {
-        const inventory = await this.findOneOrFail(id, manager);
-        const requested = this.buildRequestedStock(
-          updateInventoryProductsDto,
-          true,
-        );
-        await this.addStock(manager, inventory, requested, new Date());
-        return this.findOneInternal(id, manager);
-      },
-    );
+    const add = async (manager: EntityManager) => {
+      const inventory = await this.findOneOrFail(id, manager);
+      const requested = this.buildRequestedStock(
+        updateInventoryProductsDto,
+        true,
+      );
+      await this.addStock(manager, inventory, requested, new Date());
+      return this.findOneInternal(id, manager);
+    };
+    return transactionManager
+      ? add(transactionManager)
+      : this.dataSource.transaction(add);
   }
 
   /**

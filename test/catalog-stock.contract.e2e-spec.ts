@@ -1,3 +1,5 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { INestApplication, Module, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -7,6 +9,8 @@ import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { DatabaseModule } from '../src/database/database.module';
 import { AddInputDayInventoryAllocations1790946000000 } from '../src/database/migrations/1790946000000-AddInputDayInventoryAllocations';
+import { parseApiUrl } from '../src/mcp/api';
+import { createFoodyMcpServer } from '../src/mcp/server';
 
 const port = Number(process.env.FOODY_CONTRACT_PG_PORT);
 const username = process.env.FOODY_CONTRACT_PG_USER;
@@ -59,7 +63,7 @@ describe('Catalog and stock HTTP contracts with PostgreSQL', () => {
         transform: true,
       }),
     );
-    await app.init();
+    await app.listen(0, '127.0.0.1');
     db = app.get(DataSource);
   });
 
@@ -112,6 +116,95 @@ describe('Catalog and stock HTTP contracts with PostgreSQL', () => {
         .expect(200)
     ).body;
   }
+
+  it('lets an MCP client find catalog IDs and convert a checked list only once', async () => {
+    const { id: productId } = await product('Flocons d’avoine MCP');
+    const { id: inventoryId } = await inventory(productId, 25);
+    const { body: list } = await request(app.getHttpServer())
+      .post('/shopping-list')
+      .send({
+        name: 'MCP list',
+        items: [{ productId, qty: 100, qtyUnit: 'g' }],
+      })
+      .expect(201);
+    const apiUrl = parseApiUrl(await app.getUrl());
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'foody-contract', version: '1.0.0' });
+    const server = createFoodyMcpServer(apiUrl);
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      const call = (name: string, args: Record<string, unknown>) =>
+        client.callTool({ name: `foody_${name}`, arguments: args });
+      const lookup = await call('search_products', { query: 'avoine MCP' });
+      expect(lookup.structuredContent).toMatchObject({
+        data: { items: [{ id: productId }], total: 1, nextOffset: null },
+      });
+
+      const generic = await call('save_catalog_organization', {
+        record: { kind: 'generic-product', name: 'Avoine MCP' },
+      });
+      expect(generic.structuredContent).toMatchObject({
+        data: { id: expect.any(Number) },
+      });
+      const { data: genericProduct } = generic.structuredContent as {
+        data: { id: number };
+      };
+      const update = await call('update_product', {
+        productId,
+        changes: { genericProductId: genericProduct.id },
+      });
+      expect(update.isError).not.toBe(true);
+      expect(
+        (await call('get_product', { productId })).structuredContent,
+      ).toMatchObject({
+        data: { genericProduct: { id: genericProduct.id } },
+      });
+
+      const checked = await call('update_shopping_item', {
+        listId: list.id,
+        itemId: list.items[0].id,
+        checked: true,
+      });
+      expect(checked.structuredContent).toMatchObject({
+        data: { items: [{ qtyUnit: 'g', checked: true }] },
+      });
+      const transfer = () =>
+        call('stock_checked_shopping_items', {
+          listId: list.id,
+          inventoryId,
+        });
+      const results = await Promise.all([transfer(), transfer()]);
+      expect(results.filter((result) => !result.isError)).toHaveLength(1);
+      expect(await stock(inventoryId)).toMatchObject([
+        { productId, qtyOnHandNormalized: 125 },
+      ]);
+    } finally {
+      await client.close();
+    }
+
+    const [readerTransport, readServerTransport] =
+      InMemoryTransport.createLinkedPair();
+    const reader = new Client({
+      name: 'foody-read-contract',
+      version: '1.0.0',
+    });
+    await createFoodyMcpServer(apiUrl, true).connect(readServerTransport);
+    await reader.connect(readerTransport);
+    try {
+      const { tools } = await reader.listTools();
+      expect(tools.length).toBeGreaterThan(0);
+      expect(tools.every((tool) => tool.annotations?.readOnlyHint)).toBe(true);
+      const write = await reader.callTool({
+        name: 'foody_create_inventory',
+        arguments: { name: 'Read-only write attempt' },
+      });
+      expect(write.isError).toBe(true);
+    } finally {
+      await reader.close();
+    }
+  });
 
   it('applies and reverts the allocation migration on the isolated schema', async () => {
     const runner = db.createQueryRunner();

@@ -131,12 +131,22 @@ npm run start:dev
 
 The API listens on [http://localhost:3000](http://localhost:3000) by default.
 
+## MCP for local agents
+
+The backend build includes a Model Context Protocol server that uses the running Foody Clear API. After `npm ci` and `npm run build`, configure your MCP client to launch `node` with the absolute path to `dist/mcp/main.js` as its argument. Use the client's standard I/O transport. For a terminal launch, run `npm run --silent start:mcp`.
+
+- `FOODY_CLEAR_API_URL` defaults to `http://localhost:3000`. Use the frontend origin followed by `/api` when connecting through the production proxy.
+- `FOODY_CLEAR_MCP_READ_ONLY=true` makes only read tools available. By default tools can also change the data in the running instance.
+
+See the [agent setup guide](https://github.com/ATOKODO/foody-clear-front/blob/main/docs/reference/mcp.md) for a client configuration example and workflows.
+
 ## Available Commands
 
 ```bash
 npm run start:dev          # Start the API in watch mode
 npm run build              # Create a production build in dist/
 npm run start:prod         # Run the compiled production build
+npm run --silent start:mcp # Launch the local MCP server over standard I/O
 npm run lint               # Run ESLint and automatically apply fixes
 npm run format             # Format source and test files with Prettier
 npm test                   # Run unit tests

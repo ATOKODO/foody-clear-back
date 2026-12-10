@@ -241,15 +241,19 @@ describe('ShoppingListService', () => {
     await expect(
       service.convertChecked(4, { inventoryId: 2 } as any),
     ).resolves.toBeNull();
-    expect(inventoryService.addProducts).toHaveBeenCalledWith(2, {
-      products: [
-        expect.objectContaining({
-          productId: 10,
-          qty: 2,
-          purchaseAccountingMode: 'paid',
-        }),
-      ],
-    });
+    expect(inventoryService.addProducts).toHaveBeenCalledWith(
+      2,
+      {
+        products: [
+          expect.objectContaining({
+            productId: 10,
+            qty: 2,
+            purchaseAccountingMode: 'paid',
+          }),
+        ],
+      },
+      manager,
+    );
     expect(managerRepos.shoppingList.delete).toHaveBeenCalledWith(4);
 
     managerRepos.item.count.mockResolvedValue(2);

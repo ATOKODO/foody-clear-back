@@ -34,7 +34,7 @@ export class CreateProductDto {
 
   @IsOptional()
   @IsInt()
-  genericProductId?: number;
+  genericProductId?: number | null;
 
   @IsEnum(ProductUnitType)
   unitType: ProductUnitType;

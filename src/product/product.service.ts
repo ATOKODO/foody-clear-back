@@ -216,11 +216,20 @@ export class ProductService {
       this.applySimpleProductUpdates(product, updateProductDto);
       this.updateProductQuantityAndPortion(product, updateProductDto);
       await this.updateProductCategory(manager, product, updateProductDto);
+      if (updateProductDto.genericProductId !== undefined) {
+        product.genericProduct = await this.resolveGenericProduct(
+          manager,
+          updateProductDto.genericProductId,
+        );
+      }
       await this.updateProductTags(manager, product, updateProductDto);
       await this.updateProductNutritionValues(
         manager,
         product,
-        updateProductDto.nutritionValuesUpdated,
+        [
+          ...(updateProductDto.nutritionValuesCreated ?? []),
+          ...(updateProductDto.nutritionValuesUpdated ?? []),
+        ],
         updateProductDto.nutritionValueIdsToRemove,
       );
       await this.updateProductPrice(
@@ -247,6 +256,8 @@ export class ProductService {
       tagIdsToRemove: _tagIdsToRemove,
       clearCategory: _clearCategory,
       categoryId: _categoryId,
+      genericProductId: _genericProductId,
+      nutritionValuesCreated: _nutritionValuesCreated,
       nutritionValuesUpdated: _nutritionValuesUpdated,
       nutritionValueIdsToRemove: _nutritionValueIdsToRemove,
       price: _price,
@@ -498,7 +509,7 @@ export class ProductService {
   /** Resolves an optional generic product within the active transaction. */
   private async resolveGenericProduct(
     manager: EntityManager,
-    genericProductId?: number,
+    genericProductId?: number | null,
   ): Promise<GenericProduct | null> {
     if (!genericProductId) {
       return null;

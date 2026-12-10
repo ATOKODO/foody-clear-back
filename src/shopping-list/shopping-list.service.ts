@@ -170,8 +170,8 @@ export class ShoppingListService {
     if (typeof dto.qty === 'number') {
       item.qty = dto.qty;
     }
-    if (Object.hasOwn(dto, 'qtyUnit')) {
-      item.qtyUnit = dto.qtyUnit ?? null;
+    if (dto.qtyUnit !== undefined) {
+      item.qtyUnit = dto.qtyUnit;
     }
     if (typeof dto.checked === 'boolean') {
       item.checked = dto.checked;
@@ -220,6 +220,7 @@ export class ShoppingListService {
           where: { id },
           select: { id: true },
           loadEagerRelations: false,
+          lock: { mode: 'pessimistic_write' },
         });
         if (!shoppingList) {
           throw new NotFoundException(
@@ -244,17 +245,21 @@ export class ShoppingListService {
           );
         }
 
-        await this.inventoryService.addProducts(dto.inventoryId, {
-          products: items.map(
-            /** Converts one checked line to an inventory addition payload. */
-            (item) => ({
-              productId: item.productId,
-              qty: item.qty,
-              qtyUnit: item.qtyUnit ?? undefined,
-              purchaseAccountingMode: PurchaseAccountingMode.PAID,
-            }),
-          ),
-        });
+        await this.inventoryService.addProducts(
+          dto.inventoryId,
+          {
+            products: items.map(
+              /** Converts one checked line to an inventory addition payload. */
+              (item) => ({
+                productId: item.productId,
+                qty: item.qty,
+                qtyUnit: item.qtyUnit ?? undefined,
+                purchaseAccountingMode: PurchaseAccountingMode.PAID,
+              }),
+            ),
+          },
+          manager,
+        );
 
         await itemRepo.delete({
           shoppingListId: id,
